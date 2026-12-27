@@ -14,22 +14,23 @@ async def test_probe_never_succeeds_via_fallback():
     async def chat(chain, messages):
         assert chain.providers == ["groq"]
         chain.active = "gemini"
-        return "GREEN42"
+        return "Green."
 
     with patch("scripts.probe_ai.LLMChain.chat", chat):
         assert (await probe(settings, "groq")).startswith("FAIL")
 
 
 @pytest.mark.asyncio
-async def test_probe_requires_marker_and_skips_disabled():
+@pytest.mark.parametrize("answer,expected", [("Green.", "PASS"), ("GREEN", "PASS"), ("red", "FAIL"), ("not green", "FAIL")])
+async def test_probe_requires_correct_answer_and_skips_disabled(answer, expected):
     settings = Settings(_env_file=None, ollama_enabled=True, groq_enabled=False,
                         ollama_base_url="http://127.0.0.1:11434")
 
     async def chat(chain, messages):
         assert chain.providers == ["ollama"]
         chain.active = "ollama"
-        return "GREEN42"
+        return answer
 
     with patch("scripts.probe_ai.LLMChain.chat", chat):
         assert (await probe(settings, "groq")).startswith("SKIP")
-        assert await probe(settings, "ollama") == "PASS"
+        assert (await probe(settings, "ollama")).startswith(expected)

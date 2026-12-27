@@ -159,3 +159,22 @@ async def test_brain_rejects_permission_mixups_and_missing_ai(brain):
         })
         assert reply.status_code == 503
         assert "Pune" not in reply.text
+
+
+@pytest.mark.asyncio
+async def test_real_lifespan_and_gateway_readiness(monkeypatch, tmp_path):
+    """Exercise the actual application boot path, including default corpus discovery."""
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
+    monkeypatch.setenv("BRAIN_SERVICE_TOKEN", SERVICE)
+    monkeypatch.setenv("SQLITE_DB_PATH", str(tmp_path / "test.db"))
+    monkeypatch.setenv("RESEARCH_PDF_DIR", "")
+    for name in ("SEAL_LOOP", "GEMINI", "GROQ", "MISTRAL", "OLLAMA"):
+        monkeypatch.setenv(name + "_ENABLED", "false")
+    monkeypatch.setattr(main, "gci_brain", None)
+    async with main.app.router.lifespan_context(main.app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=main.app), base_url="http://test"
+        ) as http:
+            response = await http.post("/brain/ready", headers=AUTH, json={})
+            assert response.status_code == 200
+            assert response.json() == {"ready": True, "ai_configured": False}

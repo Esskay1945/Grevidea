@@ -2,6 +2,7 @@
 import asyncio
 import logging
 import os
+import re
 import sys
 from urllib.parse import urlsplit
 
@@ -27,11 +28,11 @@ async def probe(settings, name):
     chain = LLMChain(single)
     try:
         reply = await asyncio.wait_for(chain.chat([
-            {"role": "user", "content": "Reply with exactly the text GREEN42."}
+            {"role": "user", "content": "In the RGB color model, what color does the G stand for? Answer with one English word."}
         ]), timeout=25)
     except (RuntimeError, TimeoutError):
         return "FAIL (request failed or timed out)"
-    if chain.active != name or "GREEN42" not in reply:
+    if chain.active != name or not re.fullmatch(r"[\s*\"'`]*green[\s*\"'`.!]*", reply, re.I):
         return "FAIL (unexpected reply)"
     return "PASS"
 
