@@ -49,17 +49,17 @@ jobs:
       OVERPASS_URL: http://127.0.0.1:8999/overpass
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.98.0
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: backend/axum_gateway
-      - run: cargo test --target x86_64-unknown-linux-gnu
+      - run: cargo test --locked --target x86_64-unknown-linux-gnu
         working-directory: backend/axum_gateway
       - run: |
           for migration in backend/axum_gateway/migrations/*.sql; do
             psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$migration"
           done
-      - run: cargo build --target x86_64-unknown-linux-gnu
+      - run: cargo build --locked --target x86_64-unknown-linux-gnu
         working-directory: backend/axum_gateway
       - run: pip install websockets uvicorn fastapi httpx pydantic-settings apscheduler psutil numpy scikit-learn pypdf
       - run: |
@@ -81,6 +81,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.47.2'
       - run: flutter pub get
         working-directory: frontend
       - run: flutter test

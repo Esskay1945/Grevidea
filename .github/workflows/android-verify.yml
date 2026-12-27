@@ -20,6 +20,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.47.2'
       - name: Build Android test release
         working-directory: frontend
         env:
@@ -45,7 +46,7 @@ jobs:
           if-no-files-found: error
   providers:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -54,6 +55,16 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install httpx pydantic-settings
+      - name: Run an isolated Ollama model when no endpoint is configured
+        env:
+          HAS_ENDPOINT: ${{ secrets.OLLAMA_BASE_URL != '' }}
+        if: ${{ success() }}
+        run: |
+          if [ "$HAS_ENDPOINT" = true ]; then exit 0; fi
+          docker run --detach --name ollama -p 127.0.0.1:11434:11434 ollama/ollama
+          curl -fsS --retry 15 --retry-connrefused --retry-delay 2 http://127.0.0.1:11434/api/version
+          docker exec ollama ollama pull llama3.2:1b > /dev/null 2>&1
+          curl -fsS -o /dev/null http://127.0.0.1:11434/api/generate -d '{"model":"llama3.2:1b","stream":false}'
       - name: Probe configured AI services independently
         working-directory: backend
         env:
@@ -63,7 +74,7 @@ jobs:
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           GROQ_MODEL: ${{ vars.GROQ_MODEL }}
           MISTRAL_MODEL: ${{ vars.MISTRAL_MODEL }}
-          OLLAMA_BASE_URL: ${{ secrets.OLLAMA_BASE_URL }}
-          OLLAMA_ENABLED: ${{ secrets.OLLAMA_BASE_URL != '' }}
-          OLLAMA_MODEL: ${{ vars.OLLAMA_MODEL }}
+          OLLAMA_BASE_URL: ${{ secrets.OLLAMA_BASE_URL || 'http://127.0.0.1:11434' }}
+          OLLAMA_ENABLED: 'true'
+          OLLAMA_MODEL: ${{ secrets.OLLAMA_BASE_URL && (vars.OLLAMA_MODEL || 'llama3.1:8b') || 'llama3.2:1b' }}
         run: python -m scripts.probe_ai
