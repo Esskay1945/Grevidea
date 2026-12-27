@@ -23,7 +23,7 @@ async def probe(settings, name):
             return "FAIL (unsafe endpoint)"
     single = settings.model_copy(update={
         **{f"{provider}_enabled": provider == name for provider in NAMES},
-        "llm_max_tokens": 256, "llm_temperature": 0.1, "llm_timeout": 20,
+        "llm_max_tokens": 768, "llm_temperature": 0.1, "llm_timeout": 20,
     })
     chain = LLMChain(single)
     try:
@@ -31,7 +31,7 @@ async def probe(settings, name):
             {"role": "user", "content": "In the RGB color model, what color does the G stand for? Answer with one English word."}
         ]), timeout=25)
     except (RuntimeError, TimeoutError):
-        return "FAIL (request failed or timed out)"
+        return "FAIL (" + chain.failures.get(name, "request timed out") + ")"
     if chain.active != name:
         return "FAIL (provider mismatch)"
     # Small models may answer in a sentence. Never accept a negation or a list of colors.

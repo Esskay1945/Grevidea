@@ -12,7 +12,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional
 
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings
 
 
@@ -56,12 +56,16 @@ class Settings(BaseSettings):
     ollama_enabled: bool = True
 
     # Tier 2: Groq (online, fast cloud inference)
-    groq_api_key: Optional[str] = None
+    groq_api_key: Optional[str] = Field(
+        default=None, validation_alias=AliasChoices("groq_api_key", "gci_groq_api_key")
+    )
     groq_model: str = "openai/gpt-oss-20b"
     groq_enabled: bool = True
 
     # Tier 2.5: Google Gemini (Vision & Fast Reasoning)
-    gemini_api_key: Optional[str] = None
+    gemini_api_key: Optional[str] = Field(
+        default=None, validation_alias=AliasChoices("gemini_api_key", "gci_gemini_api_key")
+    )
     gemini_model: str = "gemini-3.8-flash"
     gemini_enabled: bool = True
 

@@ -6,6 +6,7 @@ class LLMChain:
         self.settings = settings
         self.transport = transport
         self.active = "none"
+        self.failures = {}
 
     @property
     def providers(self):
@@ -19,6 +20,7 @@ class LLMChain:
 
     async def chat(self, messages):
         s = self.settings
+        self.failures = {}
         if not self.providers:
             self.active = "none"
             raise RuntimeError("Climate Assistant is unavailable: no configured LLM provider.")
@@ -32,7 +34,7 @@ class LLMChain:
                             payload["systemInstruction"] = {"parts": [{"text": system}]}
                         response = await client.post(f"https://generativelanguage.googleapis.com/v1beta/models/{s.gemini_model}:generateContent", headers={"x-goog-api-key": s.gemini_api_key}, json=payload)
                         response.raise_for_status()
-                        text = "".join(p.get("text", "") for p in response.json()["candidates"][0]["content"]["parts"])
+                        text = "".join(p.get("text", "") for p in response.json()["candidates"][0]["content"]["parts"] if not p.get("thought"))
                     elif provider == "ollama":
                         response = await client.post(f"{s.ollama_base_url}/api/chat", json={"model": s.ollama_model, "messages": messages, "stream": False, "options": {"temperature": s.llm_temperature, "num_predict": s.llm_max_tokens}})
                         response.raise_for_status()
@@ -48,7 +50,11 @@ class LLMChain:
                         raise ValueError("Empty provider response")
                     self.active = provider
                     return text
-                except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError):
-                    continue
+                except httpx.HTTPStatusError as exc:
+                    self.failures[provider] = f"HTTP {exc.response.status_code}"
+                except httpx.HTTPError:
+                    self.failures[provider] = "connection or timeout"
+                except (KeyError, IndexError, ValueError, TypeError, AttributeError):
+                    self.failures[provider] = "empty or invalid response"
         self.active = "none"
         raise RuntimeError("Climate Assistant is unavailable: configure a working LLM provider and retry.")

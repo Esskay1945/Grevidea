@@ -44,6 +44,37 @@ jobs:
           name: Grevidea-Android
           path: frontend/Grevidea.apk*
           if-no-files-found: error
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install httpx pydantic-settings
+      - name: Check research services with a fixed public question
+        working-directory: backend
+        env:
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY }}
+        run: python -m scripts.probe_research
+      - name: Check deployment prerequisites without exposing credentials
+        if: always()
+        env:
+          HTTPS_ORIGIN: ${{ startsWith(vars.API_BASE_URL, 'https://') }}
+          CLOUD_IDENTITY: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.GCP_SERVICE_ACCOUNT != '' }}
+          MAPS_CONFIG: ${{ secrets.GOOGLE_MAPS_API_KEY != '' }}
+          EARTH_PROJECT: ${{ vars.EARTH_ENGINE_PROJECT != '' }}
+          APP_DATABASE: ${{ secrets.DATABASE_URL != '' }}
+        run: |
+          echo "Gateway configured $HTTPS_ORIGIN"
+          echo "Cloud identity configured $CLOUD_IDENTITY"
+          echo "Maps configuration present $MAPS_CONFIG"
+          echo "Earth Engine project configured $EARTH_PROJECT"
+          echo "Database connection configured $APP_DATABASE"
   providers:
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -68,8 +99,8 @@ jobs:
       - name: Probe configured AI services independently
         working-directory: backend
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.GCI_GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY || secrets.GCI_GROQ_API_KEY }}
           MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           GROQ_MODEL: ${{ vars.GROQ_MODEL }}
