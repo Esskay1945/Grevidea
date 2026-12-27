@@ -61,8 +61,13 @@ jobs:
           done
       - run: cargo build --target x86_64-unknown-linux-gnu
         working-directory: backend/axum_gateway
-      - run: pip install websockets
+      - run: pip install websockets uvicorn fastapi httpx pydantic-settings apscheduler psutil numpy scikit-learn pypdf
       - run: |
+          export BRAIN_SERVICE_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(40))')"
+          export JWT_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(40))')"
+          export OLLAMA_ENABLED=false GROQ_ENABLED=false GEMINI_ENABLED=false MISTRAL_ENABLED=false
+          export SEAL_LOOP_ENABLED=false SQLITE_DB_PATH="$RUNNER_TEMP/grevidea-ci.db"
+          python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000 > /tmp/brain.log 2>&1 &
           python backend/tests/provider_fixture.py > /tmp/provider.log 2>&1 &
           backend/axum_gateway/target/x86_64-unknown-linux-gnu/debug/grevidea-gateway > /tmp/gateway.log 2>&1 &
           python backend/tests/gateway_acceptance.py

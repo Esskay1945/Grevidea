@@ -1,0 +1,69 @@
+name: Android and live AI checks
+on:
+  push:
+    branches: [repair/brain-navigation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Build Android test release
+        working-directory: frontend
+        env:
+          GATEWAY: ${{ vars.API_BASE_URL || 'http://127.0.0.1:3000' }}
+          WEB_CLIENT: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
+        run: |
+          if [[ "$GATEWAY" != 'http://127.0.0.1:3000' && ! "$GATEWAY" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]]; then
+            echo "Set API_BASE_URL to an HTTPS origin."
+            exit 1
+          fi
+          flutter pub get --enforce-lockfile
+          flutter build apk --release --no-pub \
+            --dart-define="API_BASE_URL=${GATEWAY%/}" \
+            --dart-define="GOOGLE_WEB_CLIENT_ID=$WEB_CLIENT"
+          cp build/app/outputs/flutter-apk/app-release.apk Grevidea.apk
+          tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$tools" verify Grevidea.apk
+          sha256sum Grevidea.apk > Grevidea.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Grevidea-Android
+          path: frontend/Grevidea.apk*
+          if-no-files-found: error
+  providers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install httpx pydantic-settings
+      - name: Probe configured AI services independently
+        working-directory: backend
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          GROQ_MODEL: ${{ vars.GROQ_MODEL }}
+          MISTRAL_MODEL: ${{ vars.MISTRAL_MODEL }}
+          OLLAMA_BASE_URL: ${{ secrets.OLLAMA_BASE_URL }}
+          OLLAMA_ENABLED: ${{ secrets.OLLAMA_BASE_URL != '' }}
+          OLLAMA_MODEL: ${{ vars.OLLAMA_MODEL }}
+        run: python -m scripts.probe_ai
