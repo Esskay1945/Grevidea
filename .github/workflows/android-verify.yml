@@ -62,8 +62,8 @@ jobs:
         run: |
           if [ "$HAS_ENDPOINT" = true ]; then exit 0; fi
           docker run --detach --name ollama -p 127.0.0.1:11434:11434 ollama/ollama
-          curl -fsS --retry 15 --retry-connrefused --retry-delay 2 http://127.0.0.1:11434/api/version
-          docker exec ollama ollama pull llama3.2:1b > /dev/null 2>&1
+          curl -fsS --retry 20 --retry-all-errors --retry-delay 2 http://127.0.0.1:11434/api/version
+          docker exec ollama ollama pull llama3.2:1b 2>&1 | tr '\r' '\n' | tail -n 3
           curl -fsS -o /dev/null http://127.0.0.1:11434/api/generate -d '{"model":"llama3.2:1b","stream":false}'
       - name: Probe configured AI services independently
         working-directory: backend
