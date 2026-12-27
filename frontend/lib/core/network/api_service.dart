@@ -179,12 +179,44 @@ class ApiService {
   }
 
   // ── EPIC 1: ClimateGPT AI Chat (T01) ───────────────────────────────────────
-  Future<String> askClimateGpt(String question) async {
-    final res = await _post('/api/v1/ai/chat', {'message': question});
-    if (res != null && res['response'] != null) {
-      return res['response'].toString();
+  Future<String> askClimateGpt(String question) async =>
+      (await climateAnswer(question)).text;
+
+  Future<ClimateAnswer> climateAnswer(String question,
+      {bool? web, bool? papers}) async {
+    final result = await requestDetailed('/api/v1/ai/chat', data: {
+      'message': question.trim(),
+      if (web != null) 'web_search': web,
+      if (papers != null) 'paper_search': papers,
+    });
+    final data = result.data;
+    if (result.status == 200 && data is Map && data['response'] is String &&
+        (data['response'] as String).trim().isNotEmpty) {
+      final links = <Uri>{};
+      final sources = data['sources'];
+      if (sources is List) {
+        for (final url in sources.whereType<String>()) {
+          final uri = Uri.tryParse(url);
+          if (uri != null && uri.scheme == 'https' && uri.host.isNotEmpty &&
+              uri.userInfo.isEmpty && url.length <= 2048) links.add(uri);
+        }
+      }
+      final tools = data['tools_used'];
+      final used = tools is List ? tools.whereType<String>().toSet() : <String>{};
+      return ClimateAnswer((data['response'] as String).trim(),
+          sources: links.take(10).toList(),
+          missing: [
+            if (web == true && !used.contains('tavily_search')) 'Web',
+            if (papers == true && !used.contains('openalex_search')) 'Papers',
+          ]);
     }
-    return 'Climate Assistant is unavailable. Check your connection and configured AI provider, then retry.';
+    return ClimateAnswer(switch (result.status) {
+      0 => 'Cannot reach Grevidea. Check your connection and try again.',
+      401 || 403 => 'Please sign in again to use ClimateGPT.',
+      429 => 'Too many requests. Wait a moment and try again.',
+      400 || 422 => 'Please shorten or rephrase your question.',
+      _ => 'ClimateGPT is temporarily unavailable. Please try again shortly.',
+    });
   }
 
   // ── EPIC 1: Dynamic AI Quiz Generator (T57) ───────────────────────────────
@@ -503,4 +535,11 @@ class ApiResult {
   final dynamic data;
   const ApiResult(this.status, this.data);
   bool get permanentFailure => [400, 403, 404, 409, 422].contains(status);
+}
+
+class ClimateAnswer {
+  final String text;
+  final List<Uri> sources;
+  final List<String> missing;
+  const ClimateAnswer(this.text, {this.sources = const [], this.missing = const []});
 }

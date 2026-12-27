@@ -68,6 +68,10 @@ jobs:
           CLOUD_IDENTITY: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.GCP_SERVICE_ACCOUNT != '' }}
           MAPS_CONFIG: ${{ secrets.GOOGLE_MAPS_API_KEY != '' }}
           EARTH_PROJECT: ${{ vars.EARTH_ENGINE_PROJECT != '' }}
+          WEB_VARIABLE: ${{ vars.TAVILY_API_KEY != '' }}
+          PAPER_VARIABLE: ${{ vars.OPENALEX_API_KEY != '' }}
+          GEMINI_VARIABLE: ${{ vars.GEMINI_API_KEY != '' || vars.GCI_GEMINI_API_KEY != '' }}
+          GROQ_VARIABLE: ${{ vars.GROQ_API_KEY != '' || vars.GCI_GROQ_API_KEY != '' }}
           APP_DATABASE: ${{ secrets.DATABASE_URL != '' }}
         run: |
           echo "Gateway configured $HTTPS_ORIGIN"
@@ -75,6 +79,30 @@ jobs:
           echo "Maps configuration present $MAPS_CONFIG"
           echo "Earth Engine project configured $EARTH_PROJECT"
           echo "Database connection configured $APP_DATABASE"
+          if [[ "$WEB_VARIABLE$PAPER_VARIABLE$GEMINI_VARIABLE$GROQ_VARIABLE" != falsefalsefalsefalse ]]; then
+            echo "::warning::Move provider keys from Variables to Actions secrets. Variable values were not used."
+          fi
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install fastapi httpx pydantic-settings apscheduler psutil numpy scikit-learn pypdf
+      - name: Test authenticated ClimateGPT with real research and model services
+        working-directory: backend
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.GCI_GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY || secrets.GCI_GROQ_API_KEY }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          GROQ_MODEL: ${{ vars.GROQ_MODEL }}
+        run: python -m scripts.probe_climate
   providers:
     runs-on: ubuntu-latest
     timeout-minutes: 12

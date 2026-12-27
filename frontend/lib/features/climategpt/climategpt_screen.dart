@@ -1,3 +1,4 @@
+import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_colors.dart';
@@ -18,7 +19,8 @@ class _ClimateGptScreenState extends State<ClimateGptScreen> {
   final _textController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   bool _isTyping = false;
-  bool _isListening = false;
+  bool _web = false;
+  bool _papers = false;
 
   final List<_ChatMessage> _messages = [];
 
@@ -29,7 +31,7 @@ class _ClimateGptScreenState extends State<ClimateGptScreen> {
     _messages.addAll([
       _ChatMessage(
         text:
-            'Hi ${widget.appState.userName}! I am ClimateGPT, your hyperlocal environmental intelligence copilot for $ward. Ask me about local air quality, recycling codes, clean transit, or upload photos of waste for instant AI sorting.',
+            'Hi ${widget.appState.userName}! Ask me about air quality, recycling or clean travel in $ward. Select Web or Papers to send your question to a search provider for sources.',
         isUser: false,
       ),
     ]);
@@ -49,31 +51,51 @@ class _ClimateGptScreenState extends State<ClimateGptScreen> {
     super.dispose();
   }
 
-  Future<void> _sendMessage(String text, {String? imagePath}) async {
-    if (text.trim().isEmpty && imagePath == null) return;
-
+  Future<void> _sendMessage(String text) async {
+    final question = text.trim();
+    if (_isTyping || question.isEmpty) return;
     setState(() {
-      _messages.add(
-        _ChatMessage(text: text.trim(), isUser: true, imageTag: imagePath),
-      );
+      _messages.add(_ChatMessage(text: question, isUser: true));
       _textController.clear();
       _isTyping = true;
     });
     _scrollToBottom();
+    try {
+      final reply = await widget.appState.api.climateAnswer(
+        question,
+        web: _web,
+        papers: _papers,
+      );
+      if (!mounted) return;
+      _messages.add(_ChatMessage(
+        text: reply.text,
+        isUser: false,
+        links: reply.sources,
+        missing: reply.missing,
+      ));
+    } catch (_) {
+      if (mounted) {
+        _messages.add(_ChatMessage(
+          text: 'The request failed. Please try again.',
+          isUser: false,
+        ));
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isTyping = false);
+        _scrollToBottom();
+      }
+    }
+  }
 
-    // Call Axum Backend / AI Brain via ApiService with live GPS context
-    final promptWithContext = imagePath != null
-        ? 'User uploaded image: $imagePath. Question: ${text.trim()}. User location: ${widget.appState.baseline.cityWard}. Analyze eco impact.'
-        : '${text.trim()} (User Ward: ${widget.appState.baseline.cityWard}, Live AQI: 54)';
-
-    final reply = await widget.appState.api.askClimateGpt(promptWithContext);
-
+  Future<void> _openSource(Uri uri) async {
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {}
     if (mounted) {
-      setState(() {
-        _isTyping = false;
-        _messages.add(_ChatMessage(text: reply, isUser: false));
-      });
-      _scrollToBottom();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open this source.')),
+      );
     }
   }
 
@@ -89,160 +111,13 @@ class _ClimateGptScreenState extends State<ClimateGptScreen> {
     });
   }
 
-  void _openUploadSheet() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Theme.of(context).brightness == Brightness.dark
-          ? AppColors.darkSurface
-          : AppColors.lightSurface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) {
-        return Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Attach Eco Photo for AI Analysis',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-              ),
-              const SizedBox(height: 16),
-              ListTile(
-                leading: const CircleAvatar(
-                  backgroundColor: AppColors.royalForest,
-                  child: Icon(
-                    Icons.camera_alt_rounded,
-                    color: AppColors.champagneGold,
-                  ),
-                ),
-                title: const Text(
-                  'Capture with Camera',
-                  style: TextStyle(fontWeight: FontWeight.bold),
-                ),
-                subtitle: const Text(
-                  'Scan product barcode, garbage dump, or sapling',
-                ),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _sendMessage(
-                    'Analyzing packaging lifecycle & recycling guidelines...',
-                    imagePath: 'Camera Photo (Captured)',
-                  );
-                },
-              ),
-              ListTile(
-                leading: const CircleAvatar(
-                  backgroundColor: AppColors.royalForest,
-                  child: Icon(
-                    Icons.photo_library_rounded,
-                    color: AppColors.champagneGold,
-                  ),
-                ),
-                title: const Text(
-                  'Upload from Gallery',
-                  style: TextStyle(fontWeight: FontWeight.bold),
-                ),
-                subtitle: const Text(
-                  'Select existing photo or utility electricity bill',
-                ),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _sendMessage(
-                    'Analyze this electricity bill for rooftop solar savings.',
-                    imagePath: 'Gallery Photo (Selected)',
-                  );
-                },
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  void _startSpeechToText() {
-    setState(() => _isListening = true);
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Theme.of(context).brightness == Brightness.dark
-          ? AppColors.darkSurface
-          : AppColors.lightSurface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) {
-        return Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: AppColors.coral.withValues(alpha: 0.15),
-                ),
-                child: const Icon(
-                  Icons.mic_rounded,
-                  color: AppColors.coral,
-                  size: 42,
-                ),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Listening...',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Speak your climate, waste, or commute question for ${widget.appState.baseline.cityWard}...',
-                textAlign: TextAlign.center,
-                style:  TextStyle(
-                  fontSize: 12,
-                  color: AppColors.champagneGold.withValues(alpha: 0.8),
-                ),
-              ),
-              const SizedBox(height: 20),
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.royalForest,
-                  foregroundColor: AppColors.champagneGold,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                ),
-                onPressed: () {
-                  Navigator.pop(ctx);
-                  setState(() {
-                    _isListening = false;
-                    _textController.text =
-                        'How can I save carbon commuting from Majiwada to BKC?';
-                  });
-                },
-                child: const Text(
-                  'Use Dictated Query',
-                  style: TextStyle(fontWeight: FontWeight.bold),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    ).whenComplete(() {
-      setState(() => _isListening = false);
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bg = isDark ? AppColors.darkCanvas : AppColors.lightCanvas;
     final cardBg = isDark ? AppColors.darkSurface : AppColors.lightSurface;
-    final textColor = isDark
-        ? AppColors.darkTextPrimary
-        : AppColors.inkOf(context);
+    final textColor =
+        isDark ? AppColors.darkTextPrimary : AppColors.inkOf(context);
 
     return Scaffold(
       backgroundColor: bg,
@@ -277,7 +152,7 @@ class _ClimateGptScreenState extends State<ClimateGptScreen> {
                               : AppColors.lightCardBorder,
                         ),
                       ),
-                      onPressed: () => _sendMessage(chip),
+                      onPressed: _isTyping ? null : () => _sendMessage(chip),
                     ),
                   );
                 }).toList(),
@@ -294,9 +169,8 @@ class _ClimateGptScreenState extends State<ClimateGptScreen> {
               itemBuilder: (context, index) {
                 final msg = _messages[index];
                 return Align(
-                  alignment: msg.isUser
-                      ? Alignment.centerRight
-                      : Alignment.centerLeft,
+                  alignment:
+                      msg.isUser ? Alignment.centerRight : Alignment.centerLeft,
                   child: Container(
                     margin: const EdgeInsets.symmetric(vertical: 4),
                     padding: const EdgeInsets.all(14),
@@ -310,45 +184,14 @@ class _ClimateGptScreenState extends State<ClimateGptScreen> {
                         color: msg.isUser
                             ? AppColors.accentOf(context).withValues(alpha: 0.3)
                             : (isDark
-                                  ? AppColors.darkCardBorder
-                                  : AppColors.lightCardBorder),
+                                ? AppColors.darkCardBorder
+                                : AppColors.lightCardBorder),
                       ),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        if (msg.imageTag != null) ...[
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 4,
-                            ),
-                            margin: const EdgeInsets.only(bottom: 6),
-                            decoration: BoxDecoration(
-                              color: Colors.black26,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.image_rounded,
-                                  size: 14,
-                                  color: AppColors.accentOf(context),
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  msg.imageTag!,
-                                  style: TextStyle(
-                                    color: AppColors.inkOf(context),
-                                    fontSize: 10,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                        Text(
+                        SelectableText(
                           msg.text,
                           style: TextStyle(
                             fontSize: 13,
@@ -358,6 +201,28 @@ class _ClimateGptScreenState extends State<ClimateGptScreen> {
                             height: 1.4,
                           ),
                         ),
+                        if (msg.missing.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(
+                                'No results from ${msg.missing.join(' or ')}.',
+                                style: TextStyle(
+                                    fontSize: 12,
+                                    color: AppColors.mutedOf(context))),
+                          ),
+                        if (msg.links.isNotEmpty)
+                          Wrap(
+                            spacing: 6,
+                            children: [
+                              for (final (i, uri) in msg.links.indexed)
+                                ActionChip(
+                                  label: Text('${i + 1}. ${uri.host}',
+                                      overflow: TextOverflow.ellipsis),
+                                  tooltip: uri.toString(),
+                                  onPressed: () => _openSource(uri),
+                                ),
+                            ],
+                          ),
                       ],
                     ),
                   ),
@@ -391,7 +256,24 @@ class _ClimateGptScreenState extends State<ClimateGptScreen> {
               ),
             ),
 
-          // Message Input Field with Speech-to-Text & Photo Upload Buttons
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Wrap(spacing: 8, children: [
+              FilterChip(
+                label: const Text('Web'),
+                avatar: const Icon(Icons.public, size: 16),
+                selected: _web,
+                onSelected: _isTyping ? null : (v) => setState(() => _web = v),
+              ),
+              FilterChip(
+                label: const Text('Papers'),
+                avatar: const Icon(Icons.school_outlined, size: 16),
+                selected: _papers,
+                onSelected:
+                    _isTyping ? null : (v) => setState(() => _papers = v),
+              ),
+            ]),
+          ),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             decoration: BoxDecoration(
@@ -407,32 +289,12 @@ class _ClimateGptScreenState extends State<ClimateGptScreen> {
             child: SafeArea(
               child: Row(
                 children: [
-                  IconButton(
-                    icon: Icon(
-                      Icons.add_photo_alternate_rounded,
-                      color: AppColors.accentOf(context),
-                      size: 24,
-                    ),
-                    tooltip: 'Upload / Capture Photo',
-                    onPressed: _openUploadSheet,
-                  ),
-                  IconButton(
-                    icon: Icon(
-                      Icons.mic_rounded,
-                      color: _isListening
-                          ? AppColors.coral
-                          : AppColors.accentOf(context),
-                      size: 24,
-                    ),
-                    tooltip: 'Speech-to-Text Voice Query',
-                    onPressed: _startSpeechToText,
-                  ),
                   Expanded(
                     child: TextField(
                       controller: _textController,
                       onSubmitted: (t) => _sendMessage(t),
                       decoration: InputDecoration(
-                        hintText: 'Ask or dictate question...',
+                        hintText: 'Ask a climate question…',
                         filled: true,
                         fillColor: isDark
                             ? AppColors.darkSurfaceAlt
@@ -460,7 +322,9 @@ class _ClimateGptScreenState extends State<ClimateGptScreen> {
                         color: AppColors.champagneGold,
                         size: 20,
                       ),
-                      onPressed: () => _sendMessage(_textController.text),
+                      onPressed: _isTyping
+                          ? null
+                          : () => _sendMessage(_textController.text),
                     ),
                   ),
                 ],
@@ -476,7 +340,11 @@ class _ClimateGptScreenState extends State<ClimateGptScreen> {
 class _ChatMessage {
   final String text;
   final bool isUser;
-  final String? imageTag;
-
-  _ChatMessage({required this.text, required this.isUser, this.imageTag});
+  final List<Uri> links;
+  final List<String> missing;
+  _ChatMessage(
+      {required this.text,
+      required this.isUser,
+      this.links = const [],
+      this.missing = const []});
 }

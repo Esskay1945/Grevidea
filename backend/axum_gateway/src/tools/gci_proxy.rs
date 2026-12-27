@@ -15,6 +15,10 @@ use uuid::Uuid;
 pub struct ClimateGptRequest {
     pub message: String,
     pub mode: Option<String>,
+    #[serde(default)]
+    pub web_search: Option<bool>,
+    #[serde(default)]
+    pub paper_search: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -32,7 +36,11 @@ pub async fn climate_gpt(
     let brain_req = BrainChatRequest {
         message: req.message,
         user_id: auth.0.sub.clone(),
-        context: Some(json!({ "feature": "climate_gpt", "retrieval_requested": true })),
+        context: Some(json!({
+            "feature": "climate_gpt",
+            "web_search": req.web_search,
+            "paper_search": req.paper_search,
+        })),
         mode: req.mode.or(Some("direct".to_string())),
     };
 

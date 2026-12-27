@@ -1,3 +1,4 @@
+import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' as ll;
@@ -77,6 +78,23 @@ class _AqiMapScreenState extends State<AqiMapScreen> {
     final current = _mapController.camera.zoom;
     _mapController.move(_mapController.camera.center, current - 1);
     setState(() => _currentZoom = current - 1);
+  }
+
+  Future<void> _viewOnMaps() async {
+    final marker = _selectedMarker;
+    if (marker == null) return;
+    final url = Uri.https('www.google.com', '/maps/search/', {
+      'api': '1',
+      'query': "${marker['lat']},${marker['lng']}",
+    });
+    try {
+      if (await launchUrl(url, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {}
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open Google Maps.')),
+      );
+    }
   }
 
   void _resetToUserLocation() {
@@ -387,6 +405,11 @@ class _AqiMapScreenState extends State<AqiMapScreen> {
                                   ),
                                 ],
                               ),
+                            ),
+                            IconButton(
+                              onPressed: _viewOnMaps,
+                              tooltip: 'Open location in Google Maps',
+                              icon: Icon(Icons.open_in_new, color: textColor),
                             ),
                           ],
                         ),
