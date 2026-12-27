@@ -25,8 +25,16 @@ async def probe(tool, key):
         return "FAIL (no usable source)"
     except httpx.HTTPStatusError as exc:
         return f"FAIL (HTTP {exc.response.status_code})"
+    except (httpx.TimeoutException, TimeoutError):
+        return "FAIL (timeout)"
+    except (httpx.LocalProtocolError, UnicodeError):
+        return "FAIL (check credential format)"
+    except httpx.RequestError:
+        return "FAIL (transport)"
+    except ValueError:
+        return "FAIL (non-JSON response or invalid URL)"
     except Exception:
-        return "FAIL (connection, timeout or invalid response)"
+        return "FAIL (unexpected response structure)"
 
 
 async def main():

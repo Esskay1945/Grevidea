@@ -52,8 +52,12 @@ class LLMChain:
                     return text
                 except httpx.HTTPStatusError as exc:
                     self.failures[provider] = f"HTTP {exc.response.status_code}"
+                except httpx.TimeoutException:
+                    self.failures[provider] = "timeout"
+                except (httpx.LocalProtocolError, UnicodeError):
+                    self.failures[provider] = "check credential format"
                 except httpx.HTTPError:
-                    self.failures[provider] = "connection or timeout"
+                    self.failures[provider] = "transport"
                 except (KeyError, IndexError, ValueError, TypeError, AttributeError):
                     self.failures[provider] = "empty or invalid response"
         self.active = "none"

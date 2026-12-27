@@ -22,7 +22,9 @@ class ResearchSearch(BaseTool):
                 r = await client.post("https://api.tavily.com/search", headers={"Authorization": f"Bearer {self.settings.tavily_api_key}"}, json={"query": query, "max_results": 5, "include_answer": False})
                 r.raise_for_status()
                 return {"sources": [{"title": (w.get("title") or "")[:300], "url": w.get("url"), "excerpt": (w.get("content") or "")[:1500]} for w in r.json().get("results", [])]}
-            headers = {"Authorization": f"Bearer {self.settings.openalex_api_key}"} if self.settings.openalex_api_key else {}
-            r = await client.get("https://api.openalex.org/works", headers=headers, params={"search": query, "filter": "type:article,primary_location.source.type:journal", "per-page": 5})
+            headers = {"Accept": "application/json", "User-Agent": "Grevidea/1.0 (research)"}
+            if self.settings.openalex_api_key:
+                headers["Authorization"] = f"Bearer {self.settings.openalex_api_key}"
+            r = await client.get("https://api.openalex.org/works", headers=headers, params={"search": query, "filter": "type:article,primary_location.source.type:journal", "per_page": 5, "select": "id,doi,display_name,publication_year,primary_location"})
             r.raise_for_status()
             return {"papers": [{"title": (w.get("display_name") or "")[:300], "url": w.get("doi") or w.get("id"), "year": w.get("publication_year"), "journal": ((w.get("primary_location") or {}).get("source") or {}).get("display_name"), "peer_review_status": "not independently verified"} for w in r.json().get("results", [])]}

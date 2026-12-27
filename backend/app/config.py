@@ -12,7 +12,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Optional
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings
 
 
@@ -66,7 +66,7 @@ class Settings(BaseSettings):
     gemini_api_key: Optional[str] = Field(
         default=None, validation_alias=AliasChoices("gemini_api_key", "gci_gemini_api_key")
     )
-    gemini_model: str = "gemini-3.8-flash"
+    gemini_model: str = "gemini-3.1-flash-lite"
     gemini_enabled: bool = True
 
     # Tier 3: Mistral (final fallback)
@@ -150,6 +150,22 @@ class Settings(BaseSettings):
         default="http://localhost:3000",
         description="URL of the Rust Axum gateway (58 feature tools live here)"
     )
+
+    @field_validator("gemini_api_key", "groq_api_key", "mistral_api_key",
+                     "tavily_api_key", "openalex_api_key", mode="before")
+    @classmethod
+    def normalize_key(cls, value, info):
+        if not isinstance(value, str):
+            return value
+        value = value.strip()
+        name, eq, rest = value.partition("=")
+        if eq and name.strip().lower() in {info.field_name, "gci_" + info.field_name}:
+            value = rest.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in (chr(34), chr(39)):
+            value = value[1:-1].strip()
+        if value.lower().startswith("bearer "):
+            value = value[7:].strip()
+        return value or None
 
     model_config = {
         "env_file": [".env", "../.env", "app/.env"],

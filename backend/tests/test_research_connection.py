@@ -69,3 +69,29 @@ async def test_parallel_research_and_explicit_opt_out(tmp_path):
         assert third.response == "Trees provide shade."
     finally:
         brain.mythos.close()
+
+
+
+def test_normalize_only_matching_credentials():
+    s = Settings(_env_file=None, openalex_api_key=' OPENALEX_API_KEY="fixture==" ',
+                 gemini_api_key="  sample  ", tavily_api_key="Bearer test",
+                 groq_api_key="   ")
+    assert s.openalex_api_key == "fixture=="
+    assert s.gemini_api_key == "sample"
+    assert s.tavily_api_key == "test"
+    assert s.groq_api_key is None
+
+
+@pytest.mark.asyncio
+async def test_openalex_auth_stays_out_of_the_url():
+    def handle(request):
+        assert request.headers["Authorization"] == "Bearer sample-only"
+        assert "sample-only" not in str(request.url)
+        assert request.url.params["per_page"] == "5"
+        return httpx.Response(200, json={"results": [
+            {"display_name": "Tree canopy", "doi": "https://doi.org/example"}
+        ]})
+
+    tool = OpenAlexSearch(Settings(_env_file=None, openalex_api_key="sample-only"),
+                          httpx.MockTransport(handle))
+    assert await probe(tool, "openalex_api_key") == "PASS"
