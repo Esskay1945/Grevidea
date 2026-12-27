@@ -32,8 +32,14 @@ async def probe(settings, name):
         ]), timeout=25)
     except (RuntimeError, TimeoutError):
         return "FAIL (request failed or timed out)"
-    if chain.active != name or not re.fullmatch(r"[\s*\"'`]*green[\s*\"'`.!]*", reply, re.I):
-        return "FAIL (unexpected reply)"
+    if chain.active != name:
+        return "FAIL (provider mismatch)"
+    # Small models may answer in a sentence. Never accept a negation or a list of colors.
+    words = re.findall(r"[a-z]+", reply.casefold())
+    rejected = {"not", "isn", "never", "no", "red", "blue", "yellow", "orange",
+                "cyan", "magenta", "black", "white", "purple", "gray", "grey"}
+    if "green" not in words or rejected.intersection(words) or len(words) > 24:
+        return "FAIL (provider reachable, RGB answer incorrect or ambiguous)"
     return "PASS"
 
 

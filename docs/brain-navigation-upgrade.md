@@ -1,17 +1,6 @@
 # Grevidea upgrade guide
 
-The patch targets Esskay1945/Grevidea at a8ab81ef738ff50256ce71c2f1ef5019b249956a. It contains source changes, tests, a migration and CI configuration. Existing APKs do not include these changes.
-
-## Applying the patch
-
-From a clean checkout at the base commit, use the path to the extracted patch in these commands.
-
-```sh
-git switch -c repair/brain-navigation
-git apply --check Grevidea-upgrade.patch
-git apply --index Grevidea-upgrade.patch
-git diff --cached --check
-```
+The upgrade branch is based on a8ab81ef738ff50256ce71c2f1ef5019b249956a. It includes the app and backend changes, migration 008 and CI configuration.
 
 ## What changed
 
@@ -31,10 +20,16 @@ git diff --cached --check
 4. Start the Rust gateway from backend/axum_gateway with cargo run --locked. Check /health for database_connected, brain_connected and ai_configured separately. Model configuration alone does not prove provider availability.
 5. Build Flutter with API_BASE_URL set via --dart-define to the gateway URL accessible from the device. Use HTTPS for a remote gateway. The default localhost address refers to the device itself. For Google sign-in, configure matching GOOGLE_WEB_CLIENT_ID in Flutter and GOOGLE_CLIENT_ID in Rust.
 
-## Verification and limits
+## Android test builds
 
-- Python ran 21 tests with isolated state, in-process ASGI requests and simulated provider calls. Catalog checks cover dispatch decisions, not successful execution of every external integration.
-- Rust ran 16 unit tests with the locked dependency set. These include provider token validation, planning input conversion and account validation.
-- Flutter ran 49 tests twice, once with Flutter test fonts and once with Windows fonts. Testing used the SDK frontend compiler and flutter_tester directly because this session could not write the shared SDK lockfile. Test runs used local assets. The map tile requests were blocked by the test HTTP client.
-- The CI workflow starts a disposable PostGIS database, GCI, gateway and provider fixtures. The extended gateway acceptance test checks that missing evidence fails, different accounts stay isolated and retries award only once. Run that workflow before rollout. The local session had no running PostGIS or Docker service, so these live checks and the migration remain unverified.
-- No production deployment, physical-device testing, new signed APK, live OAuth exchange, real AI-provider request or emergency delivery was performed.
+The Android workflow builds a test-signed APK with Flutter 3.47.2. Configure the repository variable `API_BASE_URL` with the HTTPS origin of the Rust gateway. Supabase is the gateway's storage provider. The app cannot use a Supabase URL in place of the gateway. For Google sign-in, set the public `GOOGLE_WEB_CLIENT_ID` and register the Android package and signing certificate with the identity provider.
+
+Without a gateway variable, the app expects a gateway on the connected computer. Start GCI and the gateway, connect an authorized device over USB and run `adb reverse tcp:3000 tcp:3000`. Check `http://127.0.0.1:3000/health` on the phone before attempting sign-in. The port mapping may need to be restored after reconnecting. Test builds can have different signing keys, so use a clean test device or profile. Preserve local data before removing an existing installation.
+
+## Verification
+
+- Run the Python suite from backend with `python -m pytest tests`. It includes the real GCI lifespan and authenticated readiness check.
+- The gateway workflow runs the Rust tests and starts a disposable PostGIS database, GCI, gateway and fixtures. Always run the acceptance scripts against disposable services. They create accounts, records and delivery jobs.
+- Run Flutter tests from frontend with `flutter test`. The separate Android workflow verifies the APK signature and publishes an artifact with a SHA-256 checksum.
+- Run `python -m scripts.probe_ai` from backend with settings injected through the process environment. The check uses no application data and ignores dotenv files. It asks each configured model one RGB question with fallback disabled. The GitHub workflow uses a temporary Ollama server with llama3.2:1b when no Ollama endpoint is configured. Check each result separately. A skipped provider has not been validated.
+- For a gateway-only database, review `backend/axum_gateway/ops/restrict_mission_access.sql` separately after migration 008. The optional script enables row-level security and removes direct Data API permissions on five tables and two functions. Check the gateway role and any existing direct clients before applying it. Review the other application tables independently.
