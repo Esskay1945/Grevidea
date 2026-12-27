@@ -27,7 +27,7 @@ from app.brain.models.schemas import (
 router = APIRouter(prefix="/brain", tags=["GCI Brain"])
 
 
-def get_brain():
+async def get_brain():
     """
     Dependency that returns the GCI core instance.
     Injected at app startup in main.py.
@@ -49,7 +49,14 @@ async def chat(request: ChatRequest, brain=Depends(get_brain)):
     - Ask clarifying questions for complex problems (SOCRATIC mode)
     """
     try:
-        return await brain.chat(request)
+        if not request.user_id or not request.message.strip():
+            raise HTTPException(422, "Missing account or message")
+        import asyncio
+        return await asyncio.wait_for(brain.chat(request), timeout=65)
+    except HTTPException:
+        raise
+    except TimeoutError:
+        raise HTTPException(503, "Climate Assistant timed out")
     except RuntimeError:
         raise HTTPException(status_code=503, detail="Climate Assistant is unavailable")
     except Exception:
@@ -158,7 +165,7 @@ async def trigger_dream(brain=Depends(get_brain)):
             "brief": brief.model_dump(),
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Dream cycle error: {str(e)}")
+        raise HTTPException(status_code=500, detail="Dream cycle failed")
 
 
 # ── Survival Mode (Amygdala) ────────────────────────────────────────
@@ -208,7 +215,7 @@ async def seal_run_once(brain=Depends(get_brain)):
             "result": result.model_dump(),
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"SEAL cycle error: {str(e)}")
+        raise HTTPException(status_code=500, detail="SEAL cycle failed")
 
 
 # ── Survival Controls (Emergency Drill) ──────────────────────────────
@@ -239,34 +246,7 @@ async def exit_survival(brain=Depends(get_brain)):
 # ── Shadow Simulator Runner ─────────────────────────────────────────
 
 
-@router.post("/shadow/simulate")
-async def run_shadow_simulation(
-    payload: dict,
-    brain=Depends(get_brain),
-):
-    """
-    Execute a fix in the Shadow Simulator sandbox.
-    Expected JSON payload: { "fix_code": "def fix(x): ...", "test_cases": [...], "fix_description": "..." }
-    """
-    fix_code = payload.get("fix_code", "def fix(input_data):\n    return input_data")
-    test_cases = payload.get("test_cases", [
-        {"input": {"val": 1}, "expected_output": {"val": 1}},
-        {"input": {"val": 2}, "expected_output": {"val": 2}},
-        {"input": {"val": 3}, "expected_output": {"val": 3}},
-    ])
-    description = payload.get("fix_description", "Test self-evolution fix")
-
-    result = await brain.shadow.simulate(
-        fix_code=fix_code,
-        test_cases=test_cases,
-        fix_description=description,
-    )
-    return {
-        "status": "Simulation complete",
-        "result": result.model_dump(),
-    }
-
-
+# Never execute caller-supplied code in the service process.
 @router.get("/shadow/history")
 async def get_shadow_history(brain=Depends(get_brain)):
     """Get history of all shadow simulation runs."""
@@ -369,3 +349,27 @@ async def record_gateway_event(payload: dict, brain=Depends(get_brain)):
     """Gateway business events, preserving the domain event name as metadata."""
     event_id = brain.mythos.log_event(BrainEvent(event_type=EventType.ACT, source="axum_gateway", message=str(payload.get("event_type", "gateway_event")), data={"user_id": payload.get("user_id"), "payload": payload.get("data", {})}))
     return {"recorded": True, "id": event_id}
+
+from app.brain.features import MissionContext, Plan, missions, plan
+
+
+@router.post("/ready")
+async def readiness(brain=Depends(get_brain)):
+    return {"ready": bool(brain and brain.tools.get_tool("carbon_calculator")),
+            "ai_configured": bool(brain and brain._llm_client and brain._llm_client.providers)}
+
+
+@router.post("/missions")
+async def select_missions(request: MissionContext, brain=Depends(get_brain)):
+    return missions(request)
+
+
+@router.post("/plan")
+async def plan_feature(request: Plan, brain=Depends(get_brain)):
+    import asyncio
+    try:
+        return await asyncio.wait_for(plan(brain, request), 65)
+    except (ValueError, TypeError):
+        raise HTTPException(422, "Invalid feature inputs") from None
+    except (RuntimeError, TimeoutError):
+        raise HTTPException(503, "Feature temporarily unavailable") from None

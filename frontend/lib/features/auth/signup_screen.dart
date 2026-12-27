@@ -86,12 +86,15 @@ class _SignupScreenState extends State<SignupScreen> {
     if (_googleBusy || widget.appState.authBusy) return;
     setState(() => _googleBusy = true);
     try {
-      final success = await widget.appState.loginLocallyWithGoogle(email: _emailController.text.trim(), displayName: _nameController.text.trim());
+      final success = await widget.appState.loginWithGoogle();
       if (!mounted) return;
-      if (success) _navigateAfterAuth(context);
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not open the local profile. Please try again.')));
+      if (success) {
+        _navigateAfterAuth(context);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(widget.appState.authError ?? 'Google sign-in unavailable.'),
+        ));
+      }
     } finally { if (mounted) setState(() => _googleBusy = false); }
   }
 

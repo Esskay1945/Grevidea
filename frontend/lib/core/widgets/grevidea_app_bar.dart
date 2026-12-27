@@ -54,7 +54,7 @@ class GrevideaAppBar extends StatelessWidget implements PreferredSizeWidget {
                   color: primaryTextColor,
                   size: 26,
                 ),
-                tooltip: 'All 58 Features & Modules',
+                tooltip: 'Open Grevidea menu',
                 onPressed: () => Scaffold.of(ctx).openDrawer(),
               ),
             ),

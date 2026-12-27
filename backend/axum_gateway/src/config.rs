@@ -1,10 +1,11 @@
 use dotenvy::dotenv;
 use std::env;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Config {
     pub database_url: String,
     pub brain_url: String,
+    pub brain_service_token: String,
     pub jwt_secret: String,
     pub google_client_id: Option<String>,
     pub port: u16,
@@ -25,11 +26,22 @@ pub struct Config {
 impl Config {
     pub fn from_env() -> Self {
         dotenv().ok();
+        let brain_service_token = env::var("BRAIN_SERVICE_TOKEN").expect("BRAIN_SERVICE_TOKEN required");
+        assert!(brain_service_token.len() >= 32 && brain_service_token.is_ascii()
+            && brain_service_token.trim() == brain_service_token
+            && env::var("JWT_SECRET").ok().as_ref() != Some(&brain_service_token),
+            "Use a separate brain service token of at least 32 ASCII bytes");
+        let url = reqwest::Url::parse(&env::var("BRAIN_URL").unwrap_or_else(|_| "http://127.0.0.1:8000".into()))
+            .expect("Invalid BRAIN_URL");
+        assert!(url.username().is_empty() && url.password().is_none() && url.query().is_none()
+            && url.fragment().is_none() && (url.scheme() == "https" ||
+            (url.scheme() == "http" && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]")))),
+            "BRAIN_URL requires HTTPS or loopback HTTP, without credentials");
         Self {
+            brain_service_token,
             database_url: env::var("DATABASE_URL")
                 .expect("DATABASE_URL must be set (Supabase connection string)"),
-            brain_url: env::var("BRAIN_URL")
-                .unwrap_or_else(|_| "http://localhost:8000".to_string()),
+            brain_url: url.as_str().trim_end_matches('/').to_owned(),
             jwt_secret: { let secret = env::var("JWT_SECRET").expect("JWT_SECRET is required"); assert!(secret.len() >= 32 && !secret.contains("change-in-production"), "JWT_SECRET must be unique and at least 32 bytes"); secret },
             google_client_id: env::var("GOOGLE_CLIENT_ID").ok().map(|v| v.trim().to_string()),
             port: env::var("GATEWAY_PORT")

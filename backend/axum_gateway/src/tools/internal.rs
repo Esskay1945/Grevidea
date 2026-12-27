@@ -6,7 +6,28 @@ use serde_json::Value;
 use uuid::Uuid;
 
 pub async fn dispatch_internal_tool(State(state):State<AppState>, auth:AuthUser, Path(tool_name):Path<String>, Json(payload):Json<Value>) -> AppResult<Json<Value>> {
-    match tool_name.as_str() {
+    let mut payload = payload;
+    let name = tool_name.as_str();
+    if matches!(name, "auth_manager" | "notification_sender" | "admin_override" | "privacy_manager") {
+        return Err(AppError::Forbidden("Use the dedicated account or operator route".into()));
+    }
+    super::planning::normalize(name, &mut payload)?;
+    // Emergency delivery cannot depend on AI availability or share a caller's location with GCI.
+    if name != "disaster_sos" {
+        if let Some(data)=super::planning::decide(&state,&auth,name,&payload).await? {
+            return Ok(Json(serde_json::json!({"success":true,"data":data})));
+        }
+    }
+    match name {
+        "aqi_forecast" => {
+            let q=serde_json::from_value(payload).map_err(|_|AppError::BadRequest("Coordinates required".into()))?;
+            let response=super::civic::forecast(State(state),auth,Query(q)).await?;
+            Ok(Json(serde_json::json!({"success":true,"data":response.0.data})))
+        }
+        "mission_receipts"|"my_reports"|"project_directory" => {
+            let data=super::planning::records(&state,&auth,name,&payload).await?;
+            Ok(Json(serde_json::json!({"success":true,"data":data})))
+        },
         "climate_gpt" => { let response=super::gci_proxy::climate_gpt(State(state),auth,Json(serde_json::from_value(payload).map_err(|_|AppError::BadRequest("Invalid parameters for climate_gpt".into()))?)).await?; Ok(Json(serde_json::to_value(response.0).map_err(|_|AppError::Internal("Unable to serialize result".into()))?)) },
         "misinformation_detector" => { let response=super::gci_proxy::detect_misinformation(State(state),auth,Json(serde_json::from_value(payload).map_err(|_|AppError::BadRequest("Invalid parameters for misinformation_detector".into()))?)).await?; Ok(Json(serde_json::to_value(response.0).map_err(|_|AppError::Internal("Unable to serialize result".into()))?)) },
         "jitai_nudge_engine" => { let response=super::gci_proxy::get_nudge(State(state),auth,Json(serde_json::from_value(payload).map_err(|_|AppError::BadRequest("Invalid parameters for jitai_nudge_engine".into()))?)).await?; Ok(Json(serde_json::to_value(response.0).map_err(|_|AppError::Internal("Unable to serialize result".into()))?)) },
@@ -56,15 +77,11 @@ pub async fn dispatch_internal_tool(State(state):State<AppState>, auth:AuthUser,
         "green_social_feed" => { let response=super::gamification::get_feed(State(state),auth,Query(serde_json::from_value(payload).map_err(|_|AppError::BadRequest("Invalid parameters for green_social_feed".into()))?)).await?; Ok(Json(serde_json::to_value(response.0).map_err(|_|AppError::Internal("Unable to serialize result".into()))?)) },
         "crowdfunding_manager" => { let response=super::gamification::create_campaign(State(state),auth,Json(serde_json::from_value(payload).map_err(|_|AppError::BadRequest("Invalid parameters for crowdfunding_manager".into()))?)).await?; Ok(Json(serde_json::to_value(response.0).map_err(|_|AppError::Internal("Unable to serialize result".into()))?)) },
         "user_profile" => { let response=super::platform::get_profile(State(state),auth).await?; Ok(Json(serde_json::to_value(response.0).map_err(|_|AppError::Internal("Unable to serialize result".into()))?)) },
-        "auth_manager" => { let response=super::platform::login(State(state),Json(serde_json::from_value(payload).map_err(|_|AppError::BadRequest("Invalid parameters for auth_manager".into()))?)).await?; Ok(Json(serde_json::to_value(response.0).map_err(|_|AppError::Internal("Unable to serialize result".into()))?)) },
-        "notification_sender" => { let response=super::platform::send_notification(State(state),auth,Json(serde_json::from_value(payload).map_err(|_|AppError::BadRequest("Invalid parameters for notification_sender".into()))?)).await?; Ok(Json(serde_json::to_value(response.0).map_err(|_|AppError::Internal("Unable to serialize result".into()))?)) },
         "nudge_scheduler" => { let response=super::platform::schedule_nudge(State(state),auth,Json(serde_json::from_value(payload).map_err(|_|AppError::BadRequest("Invalid parameters for nudge_scheduler".into()))?)).await?; Ok(Json(serde_json::to_value(response.0).map_err(|_|AppError::Internal("Unable to serialize result".into()))?)) },
         "social_graph_manager" => { let response=super::platform::follow_user(State(state),auth,Path(Uuid::parse_str(payload["target_id"].as_str().ok_or_else(||AppError::BadRequest("Missing target_id".into()))?).map_err(|_|AppError::BadRequest("Invalid target_id".into()))?)).await?; Ok(Json(serde_json::to_value(response.0).map_err(|_|AppError::Internal("Unable to serialize result".into()))?)) },
-        "privacy_manager" => { let response=super::platform::delete_account(State(state),auth).await?; Ok(Json(serde_json::to_value(response.0).map_err(|_|AppError::Internal("Unable to serialize result".into()))?)) },
         "behavior_analyzer" => { let response=super::platform::analyze_behavior(State(state),auth).await?; Ok(Json(serde_json::to_value(response.0).map_err(|_|AppError::Internal("Unable to serialize result".into()))?)) },
         "anomaly_explainer" => { let response=super::platform::explain_anomaly(State(state),auth,Json(serde_json::from_value(payload).map_err(|_|AppError::BadRequest("Invalid parameters for anomaly_explainer".into()))?)).await?; Ok(Json(serde_json::to_value(response.0).map_err(|_|AppError::Internal("Unable to serialize result".into()))?)) },
         "learning_cards" => { let response=super::platform::get_daily_cards(State(state),auth).await?; Ok(Json(serde_json::to_value(response.0).map_err(|_|AppError::Internal("Unable to serialize result".into()))?)) },
-        "admin_override" => { let response=super::platform::admin_override(State(state),auth,Json(serde_json::from_value(payload).map_err(|_|AppError::BadRequest("Invalid parameters for admin_override".into()))?)).await?; Ok(Json(serde_json::to_value(response.0).map_err(|_|AppError::Internal("Unable to serialize result".into()))?)) },
         _ => Err(AppError::NotFound("Unknown tool".into())),
     }
 }

@@ -25,7 +25,7 @@ use config::Config;
 use serde_json::json;
 use sqlx::{postgres::PgPoolOptions, PgPool};
 use std::sync::Arc;
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 use tracing::info;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
@@ -66,10 +66,7 @@ async fn main() -> anyhow::Result<()> {
 
     let pg_options = match PgConnectOptions::from_str(&config.database_url) {
         Ok(opts) => opts.statement_cache_capacity(0),
-        Err(e) => {
-            tracing::error!("Failed to parse database URL: {e}");
-            PgConnectOptions::default()
-        }
+        Err(_) => anyhow::bail!("Invalid database configuration"),
     };
 
     let db = match PgPoolOptions::new()
@@ -98,11 +95,11 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(tools::delivery::run_worker(state.clone()));
     tokio::spawn(tools::realtime::listen_changes(state.clone()));
 
-    // CORS for Android (allow all origins in dev)
+    // Native clients do not require CORS. Opt in to a trusted web origin.
     let cors = CorsLayer::new()
-        .allow_origin(Any)
+        .allow_origin(std::env::var("WEB_ORIGIN").ok().and_then(|s| s.parse::<axum::http::HeaderValue>().ok()).filter(|v| v != "*").into_iter().collect::<Vec<_>>())
         .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE, Method::OPTIONS])
-        .allow_headers(Any);
+        .allow_headers([axum::http::header::AUTHORIZATION, axum::http::header::CONTENT_TYPE]);
 
     let app = Router::new()
         .route("/api/v1/live",get(tools::realtime::connect))
@@ -252,8 +249,13 @@ async fn main() -> anyhow::Result<()> {
 
 async fn health_check(axum::extract::State(state): axum::extract::State<AppState>) -> Json<serde_json::Value> {
     let connected = tokio::time::timeout(std::time::Duration::from_millis(500), sqlx::query("SELECT 1").execute(&state.db)).await.is_ok_and(|r|r.is_ok());
+    let brain = tokio::time::timeout(std::time::Duration::from_millis(1000), state.brain.status())
+        .await.ok().and_then(Result::ok);
+    let ready = brain.as_ref().is_some_and(|v| v["ready"] == true);
     Json(json!({
-        "status": if connected {"healthy"} else {"degraded"},
+        "brain_connected": ready,
+        "ai_configured": brain.is_some_and(|v| v["ai_configured"] == true),
+        "status": if connected && ready {"healthy"} else {"degraded"},
         "database_connected": connected,
         "service": "grevidea-gateway",
         "version": "0.1.0",
@@ -264,7 +266,7 @@ async fn health_check(axum::extract::State(state): axum::extract::State<AppState
 async fn root_info() -> Json<serde_json::Value> {
     Json(json!({
         "name": "Grevidea API Gateway",
-        "description": "58 features for sustainable living, powered by GCI Brain",
+        "description": "Tools for sustainable living, powered by GCI Brain",
         "docs": "/api/v1",
         "health": "/health",
         "android_sdk": "Use Authorization: Bearer <token> header for all /api/v1/* endpoints",

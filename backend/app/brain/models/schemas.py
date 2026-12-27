@@ -147,9 +147,10 @@ class SEALCycleResult(BaseModel):
 
 class ChatRequest(BaseModel):
     """Request body for the /brain/chat endpoint."""
-    message: str
-    session_id: Optional[str] = None
-    user_id: Optional[str] = None
+    message: str = Field(min_length=1, max_length=8192)
+    mode: Optional[str] = Field(default=None, pattern="^(direct|socratic)$")
+    session_id: Optional[str] = Field(default=None, max_length=96, pattern="^[a-zA-Z0-9_-]+$")
+    user_id: Optional[str] = Field(default=None, max_length=64, pattern="^[a-zA-Z0-9_-]+$")
     context: Optional[dict[str, Any]] = None
 
 

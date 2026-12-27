@@ -235,7 +235,9 @@ class GCICore:
         """Process a developer chat message."""
         return await self.socratic.chat(
             message=request.message,
-            session_id=(f"{request.user_id}:{request.session_id or 'default'}" if request.user_id else request.session_id),
+            session_id=f"{request.user_id}:{(request.context or {}).get('feature', 'climate_gpt')}:{request.session_id or 'default'}",
+            context=request.context or {},
+            requested_mode=request.mode,
         )
 
     def get_status(self) -> BrainStatusResponse:

@@ -54,6 +54,7 @@ pub async fn connect(
         })
         .ok_or_else(|| AppError::Auth("WebSocket authentication required".into()))?;
     let claims = Claims::verify(token, &state.config.jwt_secret)?;
+    claims.check_session(&state).await?;
     Ok(upgrade
         .protocols(["grevidea"])
         .on_upgrade(move |socket| session(socket, state, claims)))
@@ -70,6 +71,7 @@ async fn snapshot(
     auth: &AuthUser,
     watch: &Watch,
 ) -> Result<(), ()> {
+    auth.0.check_session(state).await.map_err(|_| ())?;
     let aid = super::live::nearby_aid(
         State(state.clone()),
         auth.clone(),

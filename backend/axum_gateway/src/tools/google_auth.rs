@@ -71,6 +71,9 @@ async fn verify(state: &AppState, token: &str) -> AppResult<GoogleClaims> {
 #[derive(sqlx::FromRow)]
 struct Account { id: Uuid, email: String, display_name: String, role: String }
 async fn respond(state: &AppState, account: Account) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
+    if !matches!(account.role.as_str(), "user" | "admin") {
+        return Err(AppError::Forbidden("Account unavailable".into()));
+    }
     let token = Claims::new(account.id, &account.email, &account.role, &state.config.jwt_secret)?;
     Ok(Json(ApiResponse::ok(json!({ "token": token, "user_id": account.id, "email": account.email,
         "display_name": account.display_name, "role": account.role }))))

@@ -140,26 +140,10 @@ pub async fn analyze_spillover(
     auth: AuthUser,
     Json(req): Json<SpilloverRequest>,
 ) -> AppResult<Json<ApiResponse<Value>>> {
-    let days = req.days.unwrap_or(30);
-    let brain_req = BrainChatRequest {
-        message: format!(
-            "SPILLOVER_ANALYSIS: Analyze the behavioral spillover effects for this user over the last {} days. \
-             Look at their eco-actions in Mythos memory and identify if sustainable habits in one domain \
-             (e.g. transport) are causing positive spillover into another domain (e.g. food). \
-             Return a structured JSON analysis.",
-            days
-        ),
-        user_id: auth.0.sub.clone(),
-        context: Some(json!({ "feature": "spillover_analyzer", "days": days })),
-        mode: Some("direct".to_string()),
-    };
-
-    let resp = state.brain.reason(brain_req).await?;
-    Ok(Json(ApiResponse::ok(json!({
-        "analysis": resp.response,
-        "tools_used": resp.tools_used,
-        "period_days": days
-    }))))
+    let days=req.days.unwrap_or(30);
+    let result=super::planning::decide(&state,&auth,"spillover_analyzer",&json!({"days":days})).await?
+        .ok_or_else(||crate::error::AppError::BrainUnavailable("Missing analysis".into()))?;
+    Ok(Json(ApiResponse::ok(json!({"analysis":result,"period_days":days}))))
 }
 
 // ── T05 — Disaster Risk Predictor ────────────────────────────────────────────
@@ -175,7 +159,7 @@ pub struct DisasterRiskRequest {
 pub struct DisasterRiskResult {
     pub city: String,
     pub risk_type: String,
-    pub risk_score: f64,
+    pub risk_score: Option<f64>,
     pub risk_label: String,
     pub factors: Value,
     pub ai_explanation: String,
@@ -186,50 +170,40 @@ pub async fn predict_disaster_risk(
     auth: AuthUser,
     Json(req): Json<DisasterRiskRequest>,
 ) -> AppResult<Json<ApiResponse<Vec<DisasterRiskResult>>>> {
-    let report_count: i64 = sqlx::query_scalar::<_, Option<i64>>(
-        "SELECT COUNT(*) FROM pollution_reports
-         WHERE status = 'open' AND severity >= 3
-         AND created_at > NOW() - INTERVAL '7 days'"
-    )
-    .fetch_one(&state.db)
-    .await?
-    .unwrap_or(0);
-
-    let brain_req = BrainChatRequest {
-        message: format!(
-            "DISASTER_RISK_REQUEST: Predict hyperlocal climate disaster risks for {} \
-             based on: {} open high-severity pollution reports in the last 7 days. \
-             Cross-reference with seasonal patterns. \
-             Predict risk for: floods, urban heat waves, air quality emergencies. \
-             Return risk scores (0.0-1.0) and key contributing factors.",
-            req.city, report_count
-        ),
-        user_id: auth.0.sub.clone(),
-        context: Some(json!({
-            "feature": "disaster_risk_predictor",
-            "city": req.city,
-            "pollution_reports": report_count,
-        })),
-        mode: Some("direct".to_string()),
+    let (Some(lat),Some(lon))=(req.lat,req.lon) else {
+        return Err(crate::error::AppError::BadRequest("Coordinates required for local assessment".into()))
     };
+    super::live::validate_coordinates(lat,lon)?;
+    let count:i64=sqlx::query_scalar(
+        "SELECT count(*) FROM pollution_reports WHERE status='open' AND severity>=3
+         AND created_at BETWEEN now()-interval '7 days' AND now()
+         AND ST_DWithin(location,ST_SetSRID(ST_MakePoint($1,$2),4326)::geography,5000)")
+        .bind(lon).bind(lat).fetch_one(&state.db).await?;
+    let weather=super::live::fetch(&state,"https://api.open-meteo.com/v1/forecast",
+        &[("latitude",lat.to_string()),("longitude",lon.to_string()),("current","temperature_2m,precipitation".into())]).await?;
+    if !weather["current"]["time"].is_string() || !weather["current"]["precipitation"].is_number(){
+        return Err(crate::error::AppError::BrainUnavailable("Weather unavailable".into()))
+    }
+    let factors=json!({"reports_5km_7days":count,"current_weather":weather["current"],
+        "weather_units":weather["current_units"],"source":"Open-Meteo and community reports"});
+    let resp=state.brain.reason(BrainChatRequest {
+        message:"Describe the supplied local evidence and uncertainty. Do not forecast a disaster, suggest a probability or issue warnings. Refer to official local alerts.".into(),
+        user_id:auth.0.sub,mode:Some("direct".into()),
+        context:Some(json!({"feature":"disaster_risk_predictor","observations":factors})),
+    }).await?;
+    Ok(Json(ApiResponse::ok(vec![DisasterRiskResult {
+        city:req.city, risk_type:"local_context".into(), risk_score:None,
+        risk_label:"Unscored observations, not an official alert".into(),factors,ai_explanation:resp.response,
+    }])))
+}
 
-    let resp = state.brain.reason(brain_req).await?;
-
-    let results = vec![
-        DisasterRiskResult {
-            city: req.city.clone(),
-            risk_type: "flood".to_string(),
-            risk_score: if report_count > 10 { 0.72 } else { 0.35 },
-            risk_label: if report_count > 10 { "High" } else { "Low" }.to_string(),
-            factors: json!({
-                "pollution_reports": report_count,
-                "drainage_reports": report_count / 3,
-            }),
-            ai_explanation: resp.response.clone(),
-        },
-    ];
-
-    Ok(Json(ApiResponse::ok(results)))
+async fn recent_activity(state:&AppState, auth:&AuthUser)->AppResult<Value> {
+    let uid=Uuid::parse_str(&auth.0.sub).map_err(|_|crate::error::AppError::Auth("Invalid account".into()))?;
+    let rows:Vec<Value>=sqlx::query_scalar(
+        "SELECT jsonb_build_object('category',category,'entries',count(*),'estimated_delta_kg',sum(co2_delta_kg))
+         FROM activity_events WHERE user_id=$1 AND occurred_at BETWEEN now()-interval '30 days' AND now() GROUP BY category")
+        .bind(uid).fetch_all(&state.db).await?;
+    Ok(json!(rows))
 }
 
 // ── T06 — Eco Persona Generator ──────────────────────────────────────────────
@@ -239,12 +213,12 @@ pub async fn generate_eco_persona(
     auth: AuthUser,
 ) -> AppResult<Json<ApiResponse<Value>>> {
     let brain_req = BrainChatRequest {
-        message: "ECO_PERSONA_REQUEST: Analyze this user's eco-behavior from Mythos memory \
+        message: "ECO_PERSONA_REQUEST: Analyze this user's eco-behavior from the supplied activity summary \
                   (transport choices, food habits, civic actions, gamification patterns) and \
                   generate a rich Eco Persona profile. Include: persona archetype name, \
                   3 key strengths, 2 growth areas, and a motivational tagline.".to_string(),
         user_id: auth.0.sub.clone(),
-        context: Some(json!({ "feature": "eco_persona_generator" })),
+        context: Some(json!({ "feature": "eco_persona_generator", "last_30_days": recent_activity(&state, &auth).await? })),
         mode: Some("direct".to_string()),
     };
 
@@ -271,10 +245,10 @@ pub async fn get_morning_brief(
 ) -> AppResult<Json<ApiResponse<Value>>> {
     let brain_req = BrainChatRequest {
         message: "MORNING_BRIEF_REQUEST: Compose a personalized daily eco-brief for this user. \
-                  Include: yesterday's CO2 performance, today's AQI, top challenge, \
-                  a motivational insight from their Mythos history. Keep it under 150 words.".to_string(),
+                  Include: only available activity evidence and \
+                  a motivational insight from their logged activity. Keep it under 150 words.".to_string(),
         user_id: auth.0.sub.clone(),
-        context: Some(json!({ "feature": "morning_brief" })),
+        context: Some(json!({ "feature": "morning_brief", "last_30_days": recent_activity(&state, &auth).await? })),
         mode: Some("direct".to_string()),
     };
 
@@ -298,6 +272,9 @@ pub async fn anxiety_companion(
     auth: AuthUser,
     Json(req): Json<AnxietyRequest>,
 ) -> AppResult<Json<ApiResponse<Value>>> {
+    if req.intensity>10 || req.feeling.trim().is_empty() || req.feeling.len()>500 {
+        return Err(crate::error::AppError::BadRequest("Invalid feeling or intensity".into()))
+    }
     let brain_req = BrainChatRequest {
         message: format!(
             "CLIMATE_ANXIETY_REQUEST: This user is feeling '{}' about climate change \
@@ -318,15 +295,9 @@ pub async fn anxiety_companion(
 
     let resp = state.brain.reason(brain_req).await?;
 
-    if let Ok(uid) = Uuid::parse_str(&auth.0.sub) {
-        let _ = sqlx::query("INSERT INTO green_points_ledger (user_id, delta, reason) VALUES ($1, 10, 'Mental health check-in')")
-            .bind(uid)
-            .execute(&state.db).await;
-    }
-
     Ok(Json(ApiResponse::ok(json!({
         "response": resp.response,
-        "points_earned": 10,
+        "points_earned": 0,
         "resources": [
             "Climate Anxiety Support Network (CASN)",
             "Good Grief Network",

@@ -29,6 +29,7 @@ pub struct User {
     pub display_name: String,
     pub role: String,
     pub eco_persona: Option<String>,
+    #[serde(skip_serializing)]
     pub fcm_token: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
@@ -328,7 +329,7 @@ pub struct HealthPlanetCorrelation {
     pub co2_trend: String,             // decreasing | stable | increasing
     pub total_active_minutes: i64,
     pub health_trend: String,
-    pub correlation_coefficient: f64,
+    pub correlation_coefficient: Option<f64>,
     pub insight: String,
 }
 
@@ -697,4 +698,13 @@ pub struct AdminOverrideResult {
     pub affected: i64,
     pub details: String,
     pub audit_id: String,
+}
+
+impl Pagination {
+    pub fn offset(&self) -> crate::error::AppResult<i64> {
+        if !(1..=100000).contains(&self.page) || !(1..=100).contains(&self.limit) {
+            return Err(crate::error::AppError::BadRequest("Invalid page or limit".into()));
+        }
+        Ok(i64::from(self.page - 1) * i64::from(self.limit))
+    }
 }

@@ -172,21 +172,24 @@ pub async fn shelters(State(state):State<AppState>, _auth:AuthUser, Query(q):Que
 #[derive(Deserialize)]
 pub struct HabitClaim { pub habit_id:String, pub day:Option<chrono::NaiveDate> }
 pub async fn claim_habit(State(state):State<AppState>, auth:AuthUser, Json(req):Json<HabitClaim>) -> AppResult<Json<ApiResponse<Value>>> {
-    let points=match req.habit_id.as_str(){"bus_commute"=>60,"green_plate"=>50,"solar_shift"=>45,"zero_plastic"=>40,"cycle_walk"=>75,"civic_report"=>80,"natural_light"=>35,"waste_segregation"=>40,_=>return Err(AppError::BadRequest("Unknown habit".into()))};
+    if !matches!(req.habit_id.as_str(), "bus_commute" | "green_plate" | "solar_shift" |
+        "zero_plastic" | "cycle_walk" | "civic_report" | "natural_light" | "waste_segregation") {
+        return Err(AppError::BadRequest("Unknown habit".into()));
+    }
+    // Existing offline clients can sync self reports. Only evidence-backed missions earn points.
     let today=(chrono::Utc::now()+chrono::Duration::hours(5)+chrono::Duration::minutes(30)).date_naive();
     let day=req.day.unwrap_or(today);
     if day>today || day<today-chrono::Duration::days(7) {return Err(AppError::BadRequest("Habit claim date must be within the last seven days".into()));}
     let user=uid(&auth)?;let mut tx=state.db.begin().await?;
     // Serialize claims for one account, including the daily cap.
     sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE").bind(user).fetch_one(&mut *tx).await?;
-    let exists:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM habit_claims WHERE user_id=$1 AND day=$2 AND habit_id=$3)").bind(user).bind(day).bind(&req.habit_id).fetch_one(&mut *tx).await?;
-    if exists {return Ok(Json(ApiResponse::ok(json!({"claimed":true,"points_earned":0}))));}
+    let prior:Option<Uuid>=sqlx::query_scalar("SELECT receipt_id FROM habit_claims WHERE user_id=$1 AND day=$2 AND habit_id=$3").bind(user).bind(day).bind(&req.habit_id).fetch_optional(&mut *tx).await?;
+    if let Some(id)=prior {return Ok(Json(ApiResponse::ok(json!({"claimed":true,"points_earned":0,"receipt_id":id,"proof":"self_report"}))));}
     let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM habit_claims WHERE user_id=$1 AND day=$2").bind(user).bind(day).fetch_one(&mut *tx).await?;
     if count>=3{return Err(AppError::BadRequest("Today's three habits already claimed".into()));}
-    sqlx::query("INSERT INTO habit_claims(user_id,day,habit_id) VALUES($1,$2,$3)").bind(user).bind(day).bind(&req.habit_id).execute(&mut *tx).await?;
-    sqlx::query("INSERT INTO green_points_ledger(user_id,delta,reason) VALUES($1,$2,$3)").bind(user).bind(points).bind(format!("Daily habit: {}",req.habit_id)).execute(&mut *tx).await?;
+    let id:Uuid=sqlx::query_scalar("INSERT INTO habit_claims(user_id,day,habit_id) VALUES($1,$2,$3) RETURNING receipt_id").bind(user).bind(day).bind(&req.habit_id).fetch_one(&mut *tx).await?;
     tx.commit().await?;
-    Ok(Json(ApiResponse::ok(json!({"claimed":true,"points_earned":points}))))
+    Ok(Json(ApiResponse::ok(json!({"claimed":true,"points_earned":0,"receipt_id":id,"proof":"self_report"}))))
 }
 #[derive(Deserialize)]
 pub struct Redemption { pub reward_id:String, pub delivery_address:Option<String>, pub phone:Option<String> }

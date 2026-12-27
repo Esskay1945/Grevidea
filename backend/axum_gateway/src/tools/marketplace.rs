@@ -22,6 +22,14 @@ pub async fn list_carbon_credits(
         return Err(AppError::BadRequest("Invalid listing type".into()));
     }
 
+    if req.title.trim().is_empty() || req.title.len()>160 || req.description.len()>2000
+        || req.price_points.is_some_and(|p|p<0)
+        || req.carbon_credits.is_some_and(|v| !v.is_finite() || v<=0.0)
+        || (req.listing_type=="carbon_credit" && (req.carbon_credits.is_none() || req.price_points.unwrap_or_default()<=0))
+        || (req.latitude.is_some()!=req.longitude.is_some()) {
+        return Err(AppError::BadRequest("Invalid listing details".into()));
+    }
+    if let (Some(lat),Some(lon))=(req.latitude,req.longitude) {super::live::validate_coordinates(lat,lon)?;}
     let listing = sqlx::query_as::<_, MarketplaceListing>(
         r#"INSERT INTO marketplace_listings
            (seller_id, title, description, listing_type, carbon_credits, price_points, latitude, longitude)
@@ -52,7 +60,7 @@ pub async fn get_marketplace(
     _auth: AuthUser,
     Query(p): Query<Pagination>,
 ) -> AppResult<Json<ApiResponse<Vec<MarketplaceListing>>>> {
-    let offset = ((p.page - 1) * p.limit) as i64;
+    let offset = p.offset()?;
     let listings = sqlx::query_as::<_, MarketplaceListing>(
         r#"SELECT id, seller_id, title, description, listing_type, carbon_credits, price_points, is_available, latitude, longitude, created_at
            FROM marketplace_listings WHERE is_available = TRUE
@@ -81,13 +89,14 @@ pub async fn execute_trade(
     let listing_id = Uuid::parse_str(&req.listing_id)
         .map_err(|_| AppError::BadRequest("Invalid listing ID".into()))?;
 
+    let mut tx=state.db.begin().await?;
     // Fetch listing
     let listing = sqlx::query_as::<_, MarketplaceListing>(
         "SELECT id, seller_id, title, description, listing_type, carbon_credits, price_points, is_available, latitude, longitude, created_at
-         FROM marketplace_listings WHERE id = $1 AND is_available = TRUE"
+         FROM marketplace_listings WHERE id = $1 AND is_available = TRUE AND listing_type='carbon_credit' FOR UPDATE"
     )
     .bind(listing_id)
-    .fetch_optional(&state.db).await?
+    .fetch_optional(&mut *tx).await?
     .ok_or_else(|| AppError::NotFound("Listing not found or already traded".into()))?;
 
     if listing.seller_id == buyer_id {
@@ -97,17 +106,20 @@ pub async fn execute_trade(
     let price = listing.price_points.unwrap_or(0);
     let credits = listing.carbon_credits.unwrap_or(0.0);
 
+    if price<=0 || credits<=0. || !credits.is_finite() {return Err(AppError::BadRequest("Invalid offer".into()))}
+    sqlx::query("SELECT id FROM users WHERE id IN ($1,$2) ORDER BY id FOR UPDATE")
+        .bind(buyer_id).bind(listing.seller_id).fetch_all(&mut *tx).await?;
     // Check buyer has enough points
     let buyer_balance: i64 = sqlx::query_scalar::<_, Option<i64>>(
         "SELECT COALESCE(SUM(delta), 0) FROM green_points_ledger WHERE user_id = $1"
-    ).bind(buyer_id).fetch_one(&state.db).await?.unwrap_or(0);
+    ).bind(buyer_id).fetch_one(&mut *tx).await?.unwrap_or(0);
 
     if buyer_balance < price as i64 {
         return Err(AppError::BadRequest(format!("Insufficient points: have {}, need {}", buyer_balance, price)));
     }
 
     // ACID transaction: deduct from buyer, add to seller, mark listing sold
-    let mut tx = state.db.begin().await?;
+
 
     sqlx::query("INSERT INTO green_points_ledger (user_id, delta, reason, reference_id) VALUES ($1, $2, $3, $4)")
         .bind(buyer_id).bind(-(price as i32)).bind("Carbon credit purchase").bind(listing_id)
@@ -517,9 +529,17 @@ pub async fn request_borrow(
     let user_id = Uuid::parse_str(&auth.0.sub)
         .map_err(|_| AppError::Auth("Invalid user ID".into()))?;
 
-    // Each borrow avoids ~50kg CO2 (avg manufactured product baseline)
-    let co2_avoided = 50.0_f64;
-
+    if req.message.as_ref().is_some_and(|m|m.len()>1000) {
+        return Err(AppError::BadRequest("Message too long".into()));
+    }
+    let mut tx=state.db.begin().await?;
+    sqlx::query("SELECT id FROM marketplace_listings WHERE id=$1 AND seller_id<>$2 AND is_available AND listing_type='borrow' FOR UPDATE")
+        .bind(listing_id).bind(user_id).fetch_optional(&mut *tx).await?
+        .ok_or_else(||AppError::NotFound("Borrowable item unavailable".into()))?;
+    let pending:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM borrow_requests WHERE listing_id=$1 AND borrower_id=$2 AND status='pending')")
+        .bind(listing_id).bind(user_id).fetch_one(&mut *tx).await?;
+    if pending {return Err(AppError::BadRequest("Request already pending".into()))}
+    let co2_avoided = 0.0_f64;
     let record = sqlx::query_as::<_, BorrowRecord>(
         r#"INSERT INTO borrow_requests (listing_id, borrower_id, message, co2_avoided_kg)
            VALUES ($1, $2, $3, $4)
@@ -529,23 +549,15 @@ pub async fn request_borrow(
     .bind(user_id)
     .bind(&req.message)
     .bind(co2_avoided)
-    .fetch_one(&state.db).await?;
-
-    // Award points for circular economy action
-    sqlx::query(
-        "INSERT INTO green_points_ledger (user_id, delta, reason, reference_id)
-         VALUES ($1, 75, 'Circular Economy — borrow request', $2)"
-    )
-    .bind(user_id)
-    .bind(record.id)
-    .execute(&state.db).await?;
+    .fetch_one(&mut *tx).await?;
+    tx.commit().await?;
 
     state.brain.log_event("borrow_requested", Some(&auth.0.sub), json!({
         "listing_id": listing_id,
         "co2_avoided_kg": co2_avoided,
     })).await;
 
-    Ok(Json(ApiResponse::with_message(record, "+75 Green Points for choosing circular economy!")))
+    Ok(Json(ApiResponse::with_message(record, "Request pending owner acceptance")))
 }
 
 // ── T22 — Green Gig Marketplace ───────────────────────────────────────────────
@@ -604,7 +616,7 @@ pub async fn get_gigs(
     _auth: AuthUser,
     Query(p): Query<Pagination>,
 ) -> AppResult<Json<ApiResponse<Vec<GigListing>>>> {
-    let offset = ((p.page - 1) * p.limit) as i64;
+    let offset = p.offset()?;
     let gigs = sqlx::query_as::<_, GigListing>(
         "SELECT id, poster_id, title, description, gig_type, skills_required, reward_points, city, status, created_at
          FROM gig_listings WHERE status = 'open' ORDER BY created_at DESC LIMIT $1 OFFSET $2"
@@ -681,7 +693,7 @@ pub async fn get_carpools(
     _auth: AuthUser,
     Query(p): Query<Pagination>,
 ) -> AppResult<Json<ApiResponse<Vec<CarpoolMatch>>>> {
-    let offset = ((p.page - 1) * p.limit) as i64;
+    let offset = p.offset()?;
     let listings = sqlx::query_as::<_, CarpoolMatch>(
         r#"SELECT id, driver_id, origin, destination, departure_at, seats_available,
                   price_points, co2_saved_per_rider, status, created_at

@@ -40,9 +40,10 @@ void main() {
           expect(find.text(label), findsOneWidget);
         }
         expect(find.text('Scan Product (EcoLens)'), findsNothing);
-        await tester.tap(find.byTooltip('All 58 Features & Modules'));
+        await tester.tap(find.byTooltip('Open Grevidea menu'));
         await tester.pumpAndSettle();
         expect(find.text('Grevidea Menu'), findsOneWidget);
+        expect(tester.widget<Drawer>(find.byType(Drawer)).backgroundColor?.a, 1.0);
         expect(find.text('Insights'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());

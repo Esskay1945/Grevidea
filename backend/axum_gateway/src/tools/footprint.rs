@@ -54,7 +54,7 @@ pub async fn carbon_calc(
     auth: AuthUser,
     Json(req): Json<CarbonCalcRequest>,
 ) -> AppResult<Json<ApiResponse<CarbonCalcResult>>> {
-    if !req.distance_km.is_finite() || !(0.0..=2000.0).contains(&req.distance_km) || req.passengers == Some(0) { return Err(AppError::BadRequest("Distance must be 0–2000 km and passenger count positive".into())); }
+    if !req.distance_km.is_finite() || !(0.0..=2000.0).contains(&req.distance_km) || !matches!(req.passengers,None|Some(1..=1000)) { return Err(AppError::BadRequest("Distance must be 0–2000 km and passenger count positive".into())); }
     let emitted = emission_factor(&req.mode) * req.distance_km / req.passengers.unwrap_or(1) as f64;
     let baseline = car_baseline(req.distance_km);
     let saved = (baseline - emitted).max(0.0);
@@ -88,7 +88,7 @@ pub async fn log_carbon_trip(
     let user_id = Uuid::parse_str(&auth.0.sub)
         .map_err(|_| AppError::Auth("Invalid user ID".into()))?;
 
-    if !req.distance_km.is_finite() || !(0.0..=2000.0).contains(&req.distance_km) || req.passengers == Some(0) { return Err(AppError::BadRequest("Distance must be 0–2000 km and passenger count positive".into())); }
+    if !req.distance_km.is_finite() || !(0.0..=2000.0).contains(&req.distance_km) || !matches!(req.passengers,None|Some(1..=1000)) { return Err(AppError::BadRequest("Distance must be 0–2000 km and passenger count positive".into())); }
     let occurred_at=req.occurred_at.unwrap_or_else(Utc::now);
     if occurred_at>Utc::now()+chrono::Duration::minutes(5) || occurred_at<Utc::now()-chrono::Duration::days(366){return Err(AppError::BadRequest("Invalid trip timestamp".into()));}
     let emitted = emission_factor(&req.mode) * req.distance_km / req.passengers.unwrap_or(1) as f64;
@@ -278,6 +278,9 @@ pub async fn food_carbon(
     auth: AuthUser,
     Json(req): Json<FoodCarbonRequest>,
 ) -> AppResult<Json<ApiResponse<FoodCarbonResult>>> {
+    if req.food_name.trim().is_empty() || req.food_name.len()>160 || !(0.01..=100000.).contains(&req.quantity_grams) {
+        return Err(AppError::BadRequest("Invalid food or weight".into()));
+    }
     // Food emission factors (kg CO2 per 100g)
     let (co2_per_100g, water_per_100g, score) = match req.food_name.to_lowercase().as_str() {
         n if n.contains("beef")      => (2.7, 155.0, 10u8),
@@ -436,6 +439,10 @@ pub async fn infer_lifestyle(
     let user_id = Uuid::parse_str(&auth.0.sub)
         .map_err(|_| AppError::Auth("Invalid user ID".into()))?;
 
+    if !(0..=150000).contains(&req.step_count) || !(0..=1440).contains(&req.active_minutes)
+        || !(0..=1440).contains(&req.cycling_minutes.unwrap_or_default()) || req.source.as_ref().is_some_and(|s|s.len()>100) {
+        return Err(AppError::BadRequest("Invalid daily activity values".into()));
+    }
     // Convert steps to km (avg stride 0.72m)
     let walking_km = (req.step_count as f64) * 0.00072;
     // Convert cycling minutes to km (avg 15 km/h)
@@ -445,7 +452,7 @@ pub async fn infer_lifestyle(
     let walking_avoided = walking_km * 0.192;  // vs car baseline
     let cycling_avoided = cycling_km * 0.192;
     let total_avoided = walking_avoided + cycling_avoided;
-    let points = (total_avoided * 100.0) as i32;
+    let points = 0_i32; // An unverified estimate is not a points receipt.
 
     let mut activities = Vec::new();
     if walking_km > 0.1 { activities.push(format!("Walked {:.1}km", walking_km)); }
@@ -465,15 +472,6 @@ pub async fn infer_lifestyle(
     .bind(points)
     .bind(req.source.as_deref().unwrap_or("in_app"))
     .execute(&state.db).await?;
-
-    // Award green points
-    if points > 0 {
-        sqlx::query(
-            "INSERT INTO green_points_ledger (user_id, delta, reason) VALUES ($1, $2, 'Auto-inferred eco-activity')"
-        )
-        .bind(user_id).bind(points)
-        .execute(&state.db).await?;
-    }
 
     let msg = if total_avoided > 1.0 {
         format!("🌿 You avoided {:.2}kg CO₂ today by walking and cycling! +{} Green Points.", total_avoided, points)
@@ -529,22 +527,21 @@ pub async fn correlate_health_planet(
                     else if total_co2 > prev_co2 * 1.1 { "increasing" }
                     else { "stable" };
 
-    let health_trend = if total_active > prev_active + 60 { "improving" }
-                       else if total_active < prev_active.saturating_sub(60) { "declining" }
+    let health_trend = if total_active > prev_active + 60 { "more active" }
+                       else if total_active < prev_active.saturating_sub(60) { "less active" }
                        else { "stable" };
 
-    // Simplified Pearson-like correlation: negative correlation = good (less CO2, more active)
-    let correlation = if co2_trend == "decreasing" && health_trend == "improving" { -0.78 }
-                      else if co2_trend == "increasing" && health_trend == "declining" { 0.65 }
-                      else if co2_trend == "decreasing" { -0.45 }
-                      else { 0.12 };
-
-    let insight = if correlation < -0.5 {
-        "Strong positive link: as your carbon footprint decreases, your physical activity increases. Your eco-choices are directly improving your health!".to_string()
-    } else if correlation < 0.0 {
-        "Your eco-friendly transport choices (walking, cycling) are contributing to better fitness. Keep it up!".to_string()
-    } else {
-        "Your health and eco-actions haven't shown a strong correlation yet. Try cycling or walking for commutes to see both benefits!".to_string()
+    let (paired_days,correlation):(i64,Option<f64>)=sqlx::query_as(
+        "WITH trips AS (SELECT (logged_at AT TIME ZONE 'Asia/Kolkata')::date AS day, SUM(co2_kg) kg
+           FROM carbon_logs WHERE user_id=$1 AND logged_at BETWEEN now()-interval '30 days' AND now() GROUP BY 1),
+         activity AS (SELECT (logged_at AT TIME ZONE 'Asia/Kolkata')::date AS day, SUM(active_minutes) minutes
+           FROM lifestyle_logs WHERE user_id=$1 AND logged_at BETWEEN now()-interval '30 days' AND now() GROUP BY 1)
+         SELECT count(*), CASE WHEN count(*)>=3 THEN corr(kg,minutes::float8) END FROM trips JOIN activity USING(day)")
+        .bind(user_id).fetch_one(&state.db).await?;
+    let insight=if correlation.is_some(){
+        format!("Association across {paired_days} days with both activity and trip records. This does not establish a health effect.")
+    }else{
+        format!("No estimate available. Found {paired_days} paired days. At least three days and variation in both measures are needed.")
     };
 
     Ok(Json(ApiResponse::ok(HealthPlanetCorrelation {

@@ -1,26 +1,5 @@
 [
   {
-    "id": 1,
-    "tool": "climate_gpt",
-    "title": "Ask Climate Assistant",
-    "group": "gci_proxy",
-    "fields": [
-      {
-        "name": "message",
-        "label": "Message",
-        "type": "text",
-        "required": true
-      },
-      {
-        "name": "mode",
-        "label": "Mode",
-        "type": "text",
-        "required": false
-      }
-    ],
-    "destructive": false
-  },
-  {
     "id": 2,
     "tool": "misinformation_detector",
     "title": "Misinformation Detector",
@@ -53,7 +32,7 @@
   {
     "id": 4,
     "tool": "spillover_analyzer",
-    "title": "Habit Spillover Insights",
+    "title": "Cross-category habit changes",
     "group": "gci_proxy",
     "fields": [
       {
@@ -68,7 +47,7 @@
   {
     "id": 5,
     "tool": "disaster_risk_predictor",
-    "title": "Climate Risk Outlook",
+    "title": "Local pollution and hazard context",
     "group": "gci_proxy",
     "fields": [
       {
@@ -81,13 +60,13 @@
         "name": "lat",
         "label": "Lat",
         "type": "number",
-        "required": false
+        "required": true
       },
       {
         "name": "lon",
         "label": "Lon",
         "type": "number",
-        "required": false
+        "required": true
       }
     ],
     "destructive": false
@@ -315,7 +294,7 @@
   {
     "id": 16,
     "tool": "health_planet_correlator",
-    "title": "Health and Environment Patterns",
+    "title": "Health and activity patterns",
     "group": "footprint",
     "fields": [],
     "destructive": false
@@ -358,30 +337,9 @@
     "destructive": false
   },
   {
-    "id": 20,
-    "tool": "ecolens_scanner",
-    "title": "Scan a Product",
-    "group": "marketplace",
-    "fields": [
-      {
-        "name": "barcode",
-        "label": "Barcode",
-        "type": "text",
-        "required": true
-      },
-      {
-        "name": "product_name",
-        "label": "Product name",
-        "type": "text",
-        "required": false
-      }
-    ],
-    "destructive": false
-  },
-  {
     "id": 21,
     "tool": "resource_pool_manager",
-    "title": "Borrow Community Resources",
+    "title": "Request an item by listing ID",
     "group": "marketplace",
     "fields": [
       {
@@ -403,27 +361,6 @@
     "id": 22,
     "tool": "green_gig_marketplace",
     "title": "Green Jobs",
-    "group": "marketplace",
-    "fields": [
-      {
-        "name": "page",
-        "label": "Page",
-        "type": "number",
-        "required": false
-      },
-      {
-        "name": "limit",
-        "label": "Limit",
-        "type": "number",
-        "required": false
-      }
-    ],
-    "destructive": false
-  },
-  {
-    "id": 23,
-    "tool": "carpool_matcher",
-    "title": "Carpool Matcher",
     "group": "marketplace",
     "fields": [
       {
@@ -535,7 +472,7 @@
   {
     "id": 29,
     "tool": "aqi_fetcher",
-    "title": "Aqi Fetcher",
+    "title": "Look up city air quality",
     "group": "civic",
     "fields": [
       {
@@ -562,63 +499,18 @@
   {
     "id": 30,
     "tool": "aqi_heatmap_generator",
-    "title": "Aqi Heatmap Generator",
+    "title": "Air monitoring stations by area",
     "group": "civic",
     "fields": [
       {
         "name": "city",
         "label": "City",
         "type": "text",
-        "required": false
+        "required": true
       },
       {
         "name": "bbox",
-        "label": "Bbox",
-        "type": "object",
-        "required": false
-      }
-    ],
-    "destructive": false
-  },
-  {
-    "id": 31,
-    "tool": "pollution_reporter",
-    "title": "Pollution Reporter",
-    "group": "civic",
-    "fields": [
-      {
-        "name": "latitude",
-        "label": "Latitude",
-        "type": "number",
-        "required": true
-      },
-      {
-        "name": "longitude",
-        "label": "Longitude",
-        "type": "number",
-        "required": true
-      },
-      {
-        "name": "report_type",
-        "label": "Report type",
-        "type": "text",
-        "required": true
-      },
-      {
-        "name": "description",
-        "label": "Description",
-        "type": "text",
-        "required": true
-      },
-      {
-        "name": "severity",
-        "label": "Severity",
-        "type": "number",
-        "required": true
-      },
-      {
-        "name": "photo_url",
-        "label": "Photo url",
+        "label": "Bounds (south, west, north, east)",
         "type": "text",
         "required": false
       }
@@ -650,13 +542,13 @@
         "name": "lat",
         "label": "Lat",
         "type": "number",
-        "required": false
+        "required": true
       },
       {
         "name": "lon",
         "label": "Lon",
         "type": "number",
-        "required": false
+        "required": true
       },
       {
         "name": "radius_km",
@@ -703,7 +595,7 @@
   {
     "id": 35,
     "tool": "municipal_budget_voter",
-    "title": "Municipal Budget Voter",
+    "title": "Vote on a municipal project",
     "group": "civic",
     "fields": [
       {
@@ -718,7 +610,7 @@
   {
     "id": 36,
     "tool": "disaster_sos",
-    "title": "Disaster Sos",
+    "title": "Request emergency assistance",
     "group": "civic",
     "fields": [
       {
@@ -770,7 +662,7 @@
         "required": true
       }
     ],
-    "destructive": false
+    "destructive": true
   },
   {
     "id": 37,
@@ -780,8 +672,8 @@
     "fields": [
       {
         "name": "waypoints",
-        "label": "Waypoints",
-        "type": "object",
+        "label": "Latitude,longitude pairs separated by ;",
+        "type": "text",
         "required": true
       }
     ],
@@ -849,35 +741,6 @@
     "destructive": false
   },
   {
-    "id": 41,
-    "tool": "achievement_engine",
-    "title": "Achievement Engine",
-    "group": "gamification",
-    "fields": [],
-    "destructive": false
-  },
-  {
-    "id": 42,
-    "tool": "leaderboard",
-    "title": "Leaderboard",
-    "group": "gamification",
-    "fields": [
-      {
-        "name": "page",
-        "label": "Page",
-        "type": "number",
-        "required": false
-      },
-      {
-        "name": "limit",
-        "label": "Limit",
-        "type": "number",
-        "required": false
-      }
-    ],
-    "destructive": false
-  },
-  {
     "id": 43,
     "tool": "streak_tracker",
     "title": "Streak Tracker",
@@ -907,14 +770,6 @@
     "destructive": false
   },
   {
-    "id": 45,
-    "tool": "challenge_generator",
-    "title": "Challenge Generator",
-    "group": "gamification",
-    "fields": [],
-    "destructive": false
-  },
-  {
     "id": 46,
     "tool": "impact_translator",
     "title": "Impact Translator",
@@ -925,27 +780,6 @@
         "label": "Co2 saved kg",
         "type": "number",
         "required": true
-      }
-    ],
-    "destructive": false
-  },
-  {
-    "id": 47,
-    "tool": "green_social_feed",
-    "title": "Green Social Feed",
-    "group": "gamification",
-    "fields": [
-      {
-        "name": "page",
-        "label": "Page",
-        "type": "number",
-        "required": false
-      },
-      {
-        "name": "limit",
-        "label": "Limit",
-        "type": "number",
-        "required": false
       }
     ],
     "destructive": false
@@ -990,68 +824,6 @@
     "destructive": false
   },
   {
-    "id": 49,
-    "tool": "user_profile",
-    "title": "User Profile",
-    "group": "platform",
-    "fields": [],
-    "destructive": false
-  },
-  {
-    "id": 50,
-    "tool": "auth_manager",
-    "title": "Account Sign In",
-    "group": "platform",
-    "fields": [
-      {
-        "name": "email",
-        "label": "Email",
-        "type": "text",
-        "required": true
-      },
-      {
-        "name": "password",
-        "label": "Password",
-        "type": "text",
-        "required": true
-      }
-    ],
-    "destructive": false
-  },
-  {
-    "id": 51,
-    "tool": "notification_sender",
-    "title": "Notification Sender",
-    "group": "platform",
-    "fields": [
-      {
-        "name": "target_user_id",
-        "label": "Target user id",
-        "type": "text",
-        "required": true
-      },
-      {
-        "name": "title",
-        "label": "Title",
-        "type": "text",
-        "required": true
-      },
-      {
-        "name": "body",
-        "label": "Body",
-        "type": "text",
-        "required": true
-      },
-      {
-        "name": "data",
-        "label": "Data",
-        "type": "object",
-        "required": false
-      }
-    ],
-    "destructive": false
-  },
-  {
     "id": 52,
     "tool": "nudge_scheduler",
     "title": "Nudge Scheduler",
@@ -1071,7 +843,7 @@
       },
       {
         "name": "fire_at_hour",
-        "label": "Fire at hour",
+        "label": "Hour (0 to 23)",
         "type": "number",
         "required": true
       },
@@ -1083,7 +855,7 @@
       },
       {
         "name": "days_of_week",
-        "label": "Days of week",
+        "label": "Weekdays (1 to 7, comma separated)",
         "type": "text",
         "required": false
       }
@@ -1093,7 +865,7 @@
   {
     "id": 53,
     "tool": "social_graph_manager",
-    "title": "Social Graph Manager",
+    "title": "Follow a member",
     "group": "platform",
     "fields": [
       {
@@ -1104,14 +876,6 @@
       }
     ],
     "destructive": false
-  },
-  {
-    "id": 54,
-    "tool": "privacy_manager",
-    "title": "Delete My Account",
-    "group": "platform",
-    "fields": [],
-    "destructive": true
   },
   {
     "id": 55,
@@ -1144,37 +908,196 @@
   },
   {
     "id": 57,
-    "tool": "learning_cards",
-    "title": "Learning Cards",
-    "group": "platform",
+    "tool": "mission_receipts",
+    "title": "Mission and task receipts",
+    "group": "gamification",
     "fields": [],
     "destructive": false
   },
   {
     "id": 58,
-    "tool": "admin_override",
-    "title": "Administrator Actions",
-    "group": "platform",
+    "tool": "my_reports",
+    "title": "My municipal report status",
+    "group": "civic",
+    "fields": [],
+    "destructive": false
+  },
+  {
+    "id": 59,
+    "tool": "project_directory",
+    "title": "Municipal projects and voting IDs",
+    "group": "civic",
     "fields": [
       {
-        "name": "action",
-        "label": "Action",
+        "name": "city",
+        "label": "City",
+        "required": true,
+        "type": "text"
+      }
+    ],
+    "destructive": false
+  },
+  {
+    "id": 60,
+    "tool": "household_savings",
+    "title": "Household savings estimate",
+    "group": "footprint",
+    "fields": [
+      {
+        "name": "before",
+        "label": "Previous monthly cost (INR)",
+        "type": "number",
+        "required": true
+      },
+      {
+        "name": "after",
+        "label": "Current monthly cost (INR)",
+        "type": "number",
+        "required": true
+      },
+      {
+        "name": "members",
+        "label": "Household members",
+        "type": "number",
+        "required": true
+      }
+    ],
+    "destructive": false
+  },
+  {
+    "id": 61,
+    "tool": "travel_planner",
+    "title": "Compare multi-leg travel plans",
+    "group": "footprint",
+    "fields": [
+      {
+        "name": "routes",
+        "label": "JSON of routes e.g. {\"train\":[[20,0.04]],\"bus\":[[25,0.09]]} (km, kg/km)",
+        "type": "object",
+        "required": true
+      }
+    ],
+    "destructive": false
+  },
+  {
+    "id": 62,
+    "tool": "monthly_summary",
+    "title": "Monthly climate report",
+    "group": "footprint",
+    "fields": [],
+    "destructive": false
+  },
+  {
+    "id": 63,
+    "tool": "eco_garden",
+    "title": "My habit garden",
+    "group": "gamification",
+    "fields": [],
+    "destructive": false
+  },
+  {
+    "id": 64,
+    "tool": "compost_coach",
+    "title": "Home composting coach",
+    "group": "civic",
+    "fields": [
+      {
+        "name": "materials",
+        "label": "Materials and current mix",
         "type": "text",
         "required": true
       },
       {
-        "name": "target_id",
-        "label": "Target id",
+        "name": "conditions",
+        "label": "Moisture, odour and space",
         "type": "text",
-        "required": false
-      },
-      {
-        "name": "reason",
-        "label": "Reason",
-        "type": "text",
-        "required": false
+        "required": true
       }
     ],
-    "destructive": true
+    "destructive": false
+  },
+  {
+    "id": 65,
+    "tool": "urban_farming",
+    "title": "Balcony growing advice",
+    "group": "civic",
+    "fields": [
+      {
+        "name": "city",
+        "label": "City",
+        "type": "text",
+        "required": true
+      },
+      {
+        "name": "sun",
+        "label": "Hours of sunlight",
+        "type": "text",
+        "required": true
+      },
+      {
+        "name": "space",
+        "label": "Space and season",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "destructive": false
+  },
+  {
+    "id": 66,
+    "tool": "waste_guide",
+    "title": "Waste sorting by description",
+    "group": "civic",
+    "fields": [
+      {
+        "name": "city",
+        "label": "City",
+        "type": "text",
+        "required": true
+      },
+      {
+        "name": "item",
+        "label": "Item and material",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "destructive": false
+  },
+  {
+    "id": 67,
+    "tool": "home_review",
+    "title": "Home environmental review",
+    "group": "civic",
+    "fields": [
+      {
+        "name": "observations",
+        "label": "Known flood, air and pollution records",
+        "type": "text",
+        "required": true
+      }
+    ],
+    "destructive": false
+  },
+  {
+    "id": 68,
+    "tool": "aqi_forecast",
+    "title": "Hourly air quality forecast",
+    "group": "civic",
+    "fields": [
+      {
+        "name": "lat",
+        "label": "Latitude",
+        "type": "number",
+        "required": true
+      },
+      {
+        "name": "lon",
+        "label": "Longitude",
+        "type": "number",
+        "required": true
+      }
+    ],
+    "destructive": false
   }
 ]

@@ -34,13 +34,13 @@ void main() {
           'login' => LoginScreen(appState: state),
           _ => DashboardScreen(appState: state),
         };
-        final loader = FontLoader('Lora')
-          ..addFont(rootBundle.load('assets/fonts/Lora.ttf'));
-        final icons = FontLoader('MaterialIcons')
-          ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
-        final cupertino = FontLoader('CupertinoIcons')
-          ..addFont(rootBundle.load('packages/cupertino_icons/assets/CupertinoIcons.ttf'));
         await tester.runAsync(() async {
+          final loader = FontLoader('Lora')
+            ..addFont(rootBundle.load('assets/fonts/Lora.ttf'));
+          final icons = FontLoader('MaterialIcons')
+            ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+          final cupertino = FontLoader('CupertinoIcons')
+            ..addFont(rootBundle.load('packages/cupertino_icons/assets/CupertinoIcons.ttf'));
           await loader.load();
           await icons.load();
           await cupertino.load();
@@ -54,6 +54,24 @@ void main() {
         final oldShadows = debugDisableShadows;
         debugDisableShadows = false;
         addTearDown(() => debugDisableShadows = oldShadows);
+        // Resolve the asset outside the widget test clock before the backdrop
+        // starts its own image load. Waiting on that in-flight load can deadlock.
+        imageCache.clear();
+        imageCache.clearLiveImages();
+        rootBundle.evict('AssetManifest.bin');
+        const preload = ValueKey('preload');
+        await tester.pumpWidget(const MaterialApp(home: SizedBox(key: preload)));
+        final ctx = tester.element(find.byKey(preload));
+        await tester.runAsync(
+          () => precacheImage(
+            AssetImage(
+              dark
+                  ? 'assets/autumn/autumn_night.webp'
+                  : 'assets/autumn/autumn_day.webp',
+            ),
+            ctx,
+          ),
+        );
         await tester.pumpWidget(
           MaterialApp(
             theme: dark ? AppTheme.darkTheme : AppTheme.lightTheme,
@@ -67,21 +85,12 @@ void main() {
             home: widget,
           ),
         );
-        final ctx = tester.element(find.byType(ForestBackdrop));
-        await tester.runAsync(
-          () => precacheImage(
-            AssetImage(
-              dark
-                  ? 'assets/autumn/autumn_night.webp'
-                  : 'assets/autumn/autumn_day.webp',
-            ),
-            ctx,
-          ),
-        );
         await tester.pump(const Duration(milliseconds: 500));
         if (page == 'menu') {
-          await tester.tap(find.byTooltip('All 58 Features & Modules'));
+          await tester.tap(find.byTooltip('Open Grevidea menu'));
+          await tester.pump();
           await tester.pump(const Duration(milliseconds: 500));
+          expect(find.text('Grevidea Menu').hitTestable(), findsOneWidget);
         }
         expect(tester.takeException(), isNull);
         await tester.runAsync(() async {

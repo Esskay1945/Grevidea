@@ -98,7 +98,8 @@ class ApiService {
       'email': email,
       'password': password,
     });
-    if (generation == _authGeneration && res != null && res['token'] != null) {
+    if (generation == _authGeneration && res is Map && res['token'] is String &&
+        (res['token'] as String).isNotEmpty && res['user_id'] != null) {
       _authToken = res['token'];
       _authenticatedEmail = email.trim().toLowerCase();
       _userId = res['user_id']?.toString();
@@ -119,7 +120,8 @@ class ApiService {
       'password': password,
       'display_name': displayName,
     });
-    if (generation == _authGeneration && res != null && res['token'] != null) {
+    if (generation == _authGeneration && res is Map && res['token'] is String &&
+        (res['token'] as String).isNotEmpty && res['user_id'] != null) {
       _authToken = res['token'];
       _authenticatedEmail = email.trim().toLowerCase();
       _userId = res['user_id']?.toString();
@@ -354,11 +356,11 @@ class ApiService {
     return res != null;
   }
 
-  Future<Map<String, dynamic>> fetchAqi({String city = 'Thane'}) =>
+  Future<Map<String, dynamic>> fetchAqi({required String city}) =>
       getAqi(city: city);
 
-  Future<Map<String, dynamic>> getAqi({String city = 'Thane'}) async {
-    final res = await _get('/api/v1/aqi?city=$city');
+  Future<Map<String, dynamic>> getAqi({required String city}) async {
+    final res = await _get('/api/v1/aqi?city=${Uri.encodeQueryComponent(city)}');
     if (res != null && res['aqi'] != null) {
       return Map<String, dynamic>.from(res);
     }
@@ -433,21 +435,31 @@ class ApiService {
 
   Future<List<Map<String, dynamic>>> getDailyChallenges() async {
     final res = await _get('/api/v1/challenges');
-    if (res != null && res is List) {
-      return List<Map<String, dynamic>>.from(res);
-    }
-    if (res != null && res['data'] != null && res['data'] is List) {
-      return List<Map<String, dynamic>>.from(res['data']);
-    }
-    return [];
+    if (res is! List) return [];
+    return res.whereType<Map>().map((raw) {
+      final row = Map<String, dynamic>.from(raw);
+      row['points'] = row['reward_points'] ?? row['points'];
+      final difficulty = row['difficulty']?.toString() ?? '';
+      if (difficulty.isNotEmpty) {
+        row['difficulty'] = difficulty[0].toUpperCase() + difficulty.substring(1).toLowerCase();
+      }
+      final expiry = DateTime.tryParse(row['expires_at']?.toString() ?? '');
+      if (expiry != null) {
+        row['days_left'] = (expiry.difference(DateTime.now()).inSeconds / 86400).ceil().clamp(0, 365);
+      }
+      row['completed'] = row['completed'] == true &&
+          row['proof_activity_id'] is String && (row['proof_activity_id'] as String).isNotEmpty;
+      return row;
+    }).where((row) => row['id'] is String && row['title'] is String &&
+        row['description'] is String && row['difficulty'] is String &&
+        row['points'] is int && row['days_left'] is int).toList();
   }
 
-  // ── EPIC 5: Gamification & Leaderboard (T39, T41, T42, T45) ─────────────────
   Future<List<Map<String, dynamic>>> getLeaderboard(
       {String scope = 'city'}) async {
     final res = await _get('/api/v1/leaderboard?scope=$scope');
     if (res is List)
-      return List<Map<String, dynamic>>.from((res as List).map((u) => {
+      return List<Map<String, dynamic>>.from(res.map((u) => {
             ...Map<String, dynamic>.from(u),
             'points': u['total_points'],
             'is_current_user': u['user_id'] == _userId

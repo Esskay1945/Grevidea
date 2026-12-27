@@ -65,10 +65,10 @@ class _LoginScreenState extends State<LoginScreen> {
         _navigateAfterAuth(context);
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          SnackBar(
             backgroundColor: AppColors.coral,
             content: Text(
-              'Invalid password. Please check your credentials or try again.',
+              widget.appState.authError ?? 'Sign-in failed.',
             ),
           ),
         );
@@ -81,12 +81,15 @@ class _LoginScreenState extends State<LoginScreen> {
     if (_googleBusy || widget.appState.authBusy) return;
     setState(() => _googleBusy = true);
     try {
-      final success = await widget.appState.loginLocallyWithGoogle(email: _emailController.text.trim());
+      final success = await widget.appState.loginWithGoogle();
       if (!mounted) return;
-      if (success) _navigateAfterAuth(context);
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Could not open the local profile. Please try again.')));
+      if (success) {
+        _navigateAfterAuth(context);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(widget.appState.authError ?? 'Google sign-in unavailable.'),
+        ));
+      }
     } finally { if (mounted) setState(() => _googleBusy = false); }
   }
 
@@ -110,51 +113,55 @@ class _LoginScreenState extends State<LoginScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     // Top Left Logo & Crest
-                    Row(
-                      children: [
-                        Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: AppColors.royalForest,
-                            shape: BoxShape.circle,
-                            border: Border.all(
+                    Flexible(
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: AppColors.royalForest,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: AppColors.champagneGold,
+                                width: 1.5,
+                              ),
+                            ),
+                            child: const Icon(
+                              Icons.eco_rounded,
                               color: AppColors.champagneGold,
-                              width: 1.5,
+                              size: 24,
                             ),
                           ),
-                          child: const Icon(
-                            Icons.eco_rounded,
-                            color: AppColors.champagneGold,
-                            size: 24,
+                          const SizedBox(width: 10),
+                          Flexible(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Grevidea',
+                                  style: TextStyle(
+                                    fontSize: 20,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: -0.4,
+                                    color: isDark
+                                        ? AppColors.darkTextPrimary
+                                        : AppColors.inkOf(context),
+                                  ),
+                                ),
+                                Text(
+                                  'Live green. Lead change.',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    color: AppColors.accentOf(context),
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Grevidea',
-                              style: TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: -0.4,
-                                color: isDark
-                                    ? AppColors.darkTextPrimary
-                                    : AppColors.inkOf(context),
-                              ),
-                            ),
-                            Text(
-                              'Live green. Lead change.',
-                              style: TextStyle(
-                                fontSize: 10,
-                                color: AppColors.accentOf(context),
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
 
                     // Top Right Theme Switcher Converter

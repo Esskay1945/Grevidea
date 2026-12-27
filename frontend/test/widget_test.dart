@@ -30,7 +30,7 @@ void main() async {
       expect(state.totalCo2Saved, equals(0.0));
       expect(state.treesEquivalent, equals(0.0));
       expect(state.recentActivities.isEmpty, isTrue);
-      expect(state.challengeAccepted, isFalse);
+      expect(state.isAuthenticated, isFalse);
       expect(state.useMetricUnits, isTrue);
     });
 
@@ -235,7 +235,7 @@ void main() async {
       expect(state.hasCompletedOnboarding, isTrue);
     });
 
-    test('Local preview accepts any password on login', () async {
+    test('Login rejects incorrect passwords', () async {
       final state = AppState(api: AuthFixture());
       await state.signup(
           name: 'Secure User',
@@ -243,7 +243,7 @@ void main() async {
           password: 'CorrectPassword123');
 
       final failedLogin = await state.login('secure@example.com', 'WrongPassword456');
-      expect(failedLogin, isTrue);
+      expect(failedLogin, isFalse);
 
       final okLogin = await state.login('secure@example.com', 'CorrectPassword123');
       expect(okLogin, isTrue);

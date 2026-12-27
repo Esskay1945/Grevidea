@@ -1,4 +1,4 @@
-/// EPIC 6: User, Platform & Infrastructure Tools (T49–T58)
+/// EPIC 6: User, Platform & Infrastructure Tools (T49â€“T58)
 
 use crate::{auth::{self, AuthUser, Claims}, error::{AppError, AppResult}, models::*, AppState};
 use axum::{extract::{Path, State}, Json};
@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-// ── T49/T50 — Auth: Register & Login ─────────────────────────────────────────
+// â”€â”€ T49/T50 â€” Auth: Register & Login â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 pub async fn register(
     State(state): State<AppState>,
@@ -95,7 +95,7 @@ pub async fn login(
     let password = req.password.clone();
     let hash = user.password_hash.clone();
     let matches = tokio::task::spawn_blocking(move || auth::verify_password(&password, &hash)).await.map_err(|_| AppError::Internal("Password verification unavailable".into()))??;
-    if !matches {
+    if !matches || user.role == "banned" {
         return Err(AppError::Auth("Invalid email or password".into()));
     }
 
@@ -114,7 +114,7 @@ pub async fn login(
     })))
 }
 
-// ── T49 — User Profile Manager ───────────────────────────────────────────────
+// â”€â”€ T49 â€” User Profile Manager â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 pub async fn get_profile(
     State(state): State<AppState>,
@@ -174,7 +174,7 @@ pub async fn update_profile(
     Ok(Json(ApiResponse::ok(json!({ "updated": true }))))
 }
 
-// ── T53 — Social Graph Manager ────────────────────────────────────────────────
+// â”€â”€ T53 â€” Social Graph Manager â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 pub async fn follow_user(
     State(state): State<AppState>,
@@ -212,7 +212,7 @@ pub async fn unfollow_user(
     Ok(Json(ApiResponse::ok(json!({ "unfollowed": true }))))
 }
 
-// ── T54 — Privacy Manager (GDPR) ─────────────────────────────────────────────
+// â”€â”€ T54 â€” Privacy Manager (GDPR) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 pub async fn delete_account(
     State(state): State<AppState>,
@@ -235,7 +235,7 @@ pub async fn delete_account(
     }))))
 }
 
-// ── T57 — Micro-Learning Cards ────────────────────────────────────────────────
+// â”€â”€ T57 â€” Micro-Learning Cards â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 #[derive(Serialize, sqlx::FromRow)]
 pub struct LearningCard {
@@ -295,7 +295,7 @@ pub async fn complete_card(
 
 }
 
-// ── T55 — Behavior Analyzer (Brain-Powered Pattern Detection) ─────────────────
+// â”€â”€ T55 â€” Behavior Analyzer (Brain-Powered Pattern Detection) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 pub async fn analyze_behavior(
     State(state): State<AppState>,
@@ -345,13 +345,13 @@ pub async fn analyze_behavior(
     // Detect habits
     let mut habits = Vec::new();
     if mode_stats.iter().any(|m| m.mode == "car" && m.trip_count > 20) {
-        habits.push("Frequent car user — consider carpooling".to_string());
+        habits.push("Frequent car user â€” consider carpooling".to_string());
     }
     if mode_stats.iter().any(|m| (m.mode == "cycle" || m.mode == "walk") && m.trip_count > 10) {
-        habits.push("Active green commuter — keep it up!".to_string());
+        habits.push("Active green commuter â€” keep it up!".to_string());
     }
     if avg_daily < 2.0 {
-        habits.push("Below-average carbon footprint — eco champion".to_string());
+        habits.push("Below-average carbon footprint â€” eco champion".to_string());
     }
 
     // Get AI insight from Brain
@@ -362,7 +362,7 @@ pub async fn analyze_behavior(
         mode: Some("direct".to_string()),
     }).await {
         Ok(r) => r.response,
-        Err(_) => format!("Your dominant transport is {}. Daily avg: {:.2}kg CO₂.", dominant_transport, avg_daily),
+        Err(_) => format!("Your dominant transport is {}. Daily avg: {:.2}kg COâ‚‚.", dominant_transport, avg_daily),
     };
 
     Ok(Json(ApiResponse::ok(BehaviorAnalysis {
@@ -375,7 +375,7 @@ pub async fn analyze_behavior(
     })))
 }
 
-// ── T56 — Anomaly Explainer ───────────────────────────────────────────────────
+// â”€â”€ T56 â€” Anomaly Explainer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 pub async fn explain_anomaly(
     State(state): State<AppState>,
@@ -427,7 +427,7 @@ pub async fn explain_anomaly(
         )
     } else if deviation < -40.0 {
         (
-            format!("Your {} emissions dropped {:.0}% below baseline — great improvement!", metric, deviation.abs()),
+            format!("Your {} emissions dropped {:.0}% below baseline â€” great improvement!", metric, deviation.abs()),
             "Increased use of green transport modes.".to_string(),
             "Keep up the momentum! Share your achievement on the feed.".to_string(),
         )
@@ -451,7 +451,7 @@ pub async fn explain_anomaly(
     })))
 }
 
-// ── T51 — Notification Sender (FCM Push) ──────────────────────────────────────
+// â”€â”€ T51 â€” Notification Sender (FCM Push) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 pub async fn send_notification(
     State(state): State<AppState>,
@@ -461,6 +461,12 @@ pub async fn send_notification(
     let target_id = Uuid::parse_str(&req.target_user_id)
         .map_err(|_| AppError::BadRequest("Invalid target user ID".into()))?;
 
+    if _auth.0.role != "admin" {
+        return Err(AppError::Forbidden("Operator access required".into()));
+    }
+    if req.title.trim().is_empty() || req.title.len() > 120 || req.body.trim().is_empty() || req.body.len() > 1500 {
+        return Err(AppError::BadRequest("Invalid notification".into()));
+    }
     // Get user's FCM token
     let fcm_token: Option<String> = sqlx::query_scalar(
         "SELECT fcm_token FROM users WHERE id = $1"
@@ -485,7 +491,7 @@ pub async fn send_notification(
                 {
                     Ok(response) if response.status().is_success() => (true, "fcm", "Push request accepted by Firebase"),
                     Ok(_) => (false, "fcm_rejected", "Firebase rejected the notification"),
-                    Err(_) => (false, "fcm_failed", "FCM delivery failed — user will see on next app open"),
+                    Err(_) => (false, "fcm_failed", "FCM delivery failed â€” user will see on next app open"),
                 }
             } else {
                 (false, "unconfigured", "Notification not sent (FCM key not configured)")
@@ -505,7 +511,7 @@ pub async fn send_notification(
     })))
 }
 
-// ── T52 — Nudge Scheduler ─────────────────────────────────────────────────────
+// â”€â”€ T52 â€” Nudge Scheduler â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 pub async fn schedule_nudge(
     State(state): State<AppState>,
@@ -549,7 +555,7 @@ pub async fn get_nudge_schedules(
     Ok(Json(ApiResponse::ok(schedules)))
 }
 
-// ── T58 — Admin Override ──────────────────────────────────────────────────────
+// â”€â”€ T58 â€” Admin Override â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 pub async fn admin_override(
     State(state): State<AppState>,
@@ -565,48 +571,25 @@ pub async fn admin_override(
     ).bind(admin_id).fetch_one(&state.db).await?;
 
     if role != "admin" {
-        return Err(AppError::Auth("Insufficient privileges — admin role required".into()));
+        return Err(AppError::Forbidden("Insufficient privileges â€” admin role required".into()));
     }
 
-    let (affected, details) = match req.action.as_str() {
-        "reset_leaderboard" => {
-            let result = sqlx::query("DELETE FROM green_points_ledger WHERE reason = 'admin_reset'")
-                .execute(&state.db).await?;
-            (result.rows_affected() as i64, "Leaderboard data reset initiated".to_string())
-        }
-        "ban_user" => {
-            if let Some(target) = &req.target_id {
-                let target_uuid = Uuid::parse_str(target)
-                    .map_err(|_| AppError::BadRequest("Invalid target ID".into()))?;
-                sqlx::query("UPDATE users SET role = 'banned' WHERE id = $1")
-                    .bind(target_uuid).execute(&state.db).await?;
-                (1, format!("User {} banned", target))
-            } else {
-                return Err(AppError::BadRequest("target_id required for ban_user".into()));
-            }
-        }
-        "unban_user" => {
-            if let Some(target) = &req.target_id {
-                let target_uuid = Uuid::parse_str(target)
-                    .map_err(|_| AppError::BadRequest("Invalid target ID".into()))?;
-                sqlx::query("UPDATE users SET role = 'user' WHERE id = $1 AND role = 'banned'")
-                    .bind(target_uuid).execute(&state.db).await?;
-                (1, format!("User {} unbanned", target))
-            } else {
-                return Err(AppError::BadRequest("target_id required for unban_user".into()));
-            }
-        }
-        "enter_survival" => {
-            (0, "Survival mode activated — non-critical tools disabled".to_string())
-        }
-        "exit_survival" => {
-            (0, "Survival mode deactivated — all tools restored".to_string())
-        }
-        _ => {
-            return Err(AppError::BadRequest(format!("Unknown admin action: {}", req.action)));
-        }
+    let target=req.target_id.as_deref().and_then(|v|Uuid::parse_str(v).ok())
+        .ok_or_else(||AppError::BadRequest("Valid target required".into()))?;
+    let reason = req.reason.as_deref().unwrap_or_default().trim();
+    if reason.is_empty() || reason.chars().count() > 500 || target == admin_id {
+        return Err(AppError::BadRequest("Invalid target or audit reason".into()))
+    }
+    let (old,new)=match req.action.as_str(){
+        "ban_user"=>("user","banned"),
+        "unban_user"=>("banned","user"),
+        _=>return Err(AppError::BadRequest("Unsupported action".into()))
     };
-
+    let mut tx=state.db.begin().await?;
+    let affected=sqlx::query("UPDATE users SET role=$1,password_changed_at=NOW() WHERE id=$2 AND role=$3")
+        .bind(new).bind(target).bind(old).execute(&mut *tx).await?.rows_affected() as i64;
+    if affected!=1{return Err(AppError::BadRequest("No eligible account".into()))}
+    let details=format!("Account role changed to {new}");
     // Audit log
     let audit_id: Uuid = sqlx::query_scalar(
         "INSERT INTO admin_audit_log (admin_id, action, target_type, target_id, details)
@@ -615,8 +598,9 @@ pub async fn admin_override(
     .bind(admin_id)
     .bind(&req.action)
     .bind(req.target_id.as_deref())
-    .bind(json!({ "reason": req.reason, "details": details }))
-    .fetch_one(&state.db).await?;
+    .bind(json!({ "reason": reason, "details": details }))
+    .fetch_one(&mut *tx).await?;
+    tx.commit().await?;
 
     state.brain.log_event("admin_override", Some(&auth.0.sub), json!({
         "action": req.action, "target": req.target_id, "audit_id": audit_id,

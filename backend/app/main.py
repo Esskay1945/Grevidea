@@ -12,7 +12,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
+import os, secrets
+from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse
 
 from app.api.brain_router import router as brain_router
@@ -78,25 +80,34 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# ── CORS (allow Flutter frontend and Axum gateway) ──────────────────
+# Only the gateway calls service endpoints. Operator routes require a different key.
+_SERVICE = {"/brain/chat", "/brain/event", "/brain/plan", "/brain/missions", "/brain/ready"}
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],  # Tighten in production
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-# ── Request Tracking Middleware (feeds the Amygdala) ─────────────────
 
 @app.middleware("http")
-async def track_requests(request, call_next):
-    """Track incoming requests for the Amygdala's RPM calculation."""
+async def authenticate(request, call_next):
+    path = request.url.path
+    if path not in ("/", "/health"):
+        service = os.getenv("BRAIN_SERVICE_TOKEN", "")
+        operator = os.getenv("BRAIN_ADMIN_TOKEN", "")
+        expected = service if path in _SERVICE else operator
+        if len(expected) < 32 or service == operator:
+            return JSONResponse({"detail": "Endpoint unavailable"}, status_code=503)
+        supplied = request.headers.get("authorization", "").encode()
+        if not secrets.compare_digest(supplied, ("Bearer " + expected).encode()):
+            return JSONResponse({"detail": "Unauthorized"}, status_code=401)
+        if request.method == "POST":
+            size = request.headers.get("content-length", "")
+            if not size.isdigit() or len(size) > 8 or int(size) > 131072:
+                return JSONResponse({"detail": "Invalid request size"}, status_code=413)
     if gci_brain and gci_brain.amygdala:
         gci_brain.amygdala.record_request()
-    response = await call_next(request)
-    return response
+    return await call_next(request)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request, exc):
+    return JSONResponse({"detail": "Invalid request"}, status_code=422)
 
 
 # ── Routes ───────────────────────────────────────────────────────────

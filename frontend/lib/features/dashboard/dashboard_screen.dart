@@ -7,15 +7,6 @@ import '../../core/widgets/grevidea_app_bar.dart';
 import '../../core/widgets/feature_directory_drawer.dart';
 import '../../state/app_state.dart';
 import '../tracker/tracker_screen.dart';
-import '../tracker/log_activity_screen.dart';
-import '../insights/insights_screen.dart';
-import '../insights/impact_breakdown_screen.dart';
-import '../civic/aqi_map_screen.dart';
-import '../civic/report_waste_screen.dart';
-import '../marketplace/scan_product_screen.dart';
-import '../marketplace/rewards_shop_screen.dart';
-import '../climategpt/climategpt_screen.dart';
-import '../gamification/challenges_screen.dart';
 import '../leaderboard/leaderboard_screen.dart';
 import '../community/community_screen.dart';
 import '../profile/settings_screen.dart';
@@ -35,84 +26,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
   final Set<int> _visitedTabs = {0};
   List<Map<String, dynamic>> _dailyTasks = [];
 
-  final List<Map<String, dynamic>> _taskPool = [
-    {
-      'id': 'bus_commute',
-      'title': '🚌 Public Transit Commute',
-      'description':
-          'Take Metro, local train, or BEST/TMT bus instead of private car.',
-      'category': 'Transport',
-      'points': 60,
-      'co2_saved': 2.1,
-      'icon': Icons.directions_bus_rounded,
-    },
-    {
-      'id': 'green_plate',
-      'title': '🥗 100% Plant-Powered Meal',
-      'description':
-          'Enjoy a plant-based, locally sourced vegetarian lunch or dinner.',
-      'category': 'Food',
-      'points': 50,
-      'co2_saved': 1.8,
-      'icon': Icons.restaurant_rounded,
-    },
-    {
-      'id': 'solar_shift',
-      'title': '☀️ Peak Load Curtailment',
-      'description': 'Turn off air conditioning & geysers during peak hours (12 PM - 3 PM).',
-      'category': 'Energy',
-      'points': 45,
-      'co2_saved': 1.2,
-      'icon': Icons.solar_power_rounded,
-    },
-    {
-      'id': 'zero_plastic',
-      'title': '♻️ Zero Single-Use Plastic',
-      'description':
-          'Carry reusable cotton cloth bag and refill bottle for all errands.',
-      'category': 'Waste',
-      'points': 40,
-      'co2_saved': 0.8,
-      'icon': Icons.shopping_bag_outlined,
-    },
-    {
-      'id': 'cycle_walk',
-      'title': '🚲 Active 3km Pedal or Walk',
-      'description': 'Walk or cycle for neighborhood errands instead of auto or motorbike.',
-      'category': 'Transport',
-      'points': 75,
-      'co2_saved': 1.5,
-      'icon': Icons.directions_bike_rounded,
-    },
-    {
-      'id': 'civic_report',
-      'title': '📢 Civic Pollution Watch',
-      'description': 'Report 1 garbage dumping or sewage issue directly to TMC in Grevidea.',
-      'category': 'Civic',
-      'points': 80,
-      'co2_saved': 1.0,
-      'icon': Icons.campaign_rounded,
-    },
-    {
-      'id': 'natural_light',
-      'title': '💡 Daylight Only Until Sunset',
-      'description': 'Maximize cross-ventilation and natural daylight before turning on lamps.',
-      'category': 'Energy',
-      'points': 35,
-      'co2_saved': 0.6,
-      'icon': Icons.lightbulb_outline_rounded,
-    },
-    {
-      'id': 'waste_segregation',
-      'title': '🗑️ Strict 2-Bin Waste Segregation',
-      'description':
-          'Segregate dry recyclables and wet organic waste before collection.',
-      'category': 'Waste',
-      'points': 40,
-      'co2_saved': 0.9,
-      'icon': Icons.recycling_rounded,
-    },
-  ];
+  int _loadGeneration = 0;
+  bool _loadingTasks = true;
 
   @override
   void initState() {
@@ -121,59 +36,32 @@ class _DashboardScreenState extends State<DashboardScreen> {
     widget.appState.addListener(_checkTransit);
   }
 
-  void _loadDailyTasks() {
-    final pool = List<Map<String, dynamic>>.from(_taskPool);
-    final today = DateTime.now();
-    final shift =
-        DateTime(today.year, today.month, today.day).millisecondsSinceEpoch ~/
-        Duration.millisecondsPerDay %
-        pool.length;
-    final rotated = [...pool.skip(shift), ...pool.take(shift)];
-    final selected = rotated
-        .take(3)
-        .map(
-          (t) => {
-            ...t,
-            'completed': widget.appState.isTaskClaimed(t['id'] as String),
-          },
-        )
-        .toList();
+  Future<void> _loadDailyTasks() async {
+    final generation = ++_loadGeneration;
+    final owner = widget.appState.userEmail;
+    final tasks = await widget.appState.api.getDailyChallenges();
+    if (!mounted || generation != _loadGeneration || owner != widget.appState.userEmail) return;
     setState(() {
-      _dailyTasks = selected;
+      _dailyTasks = tasks;
+      _loadingTasks = false;
     });
+    if (tasks.any((task) => task['completed'] == true)) {
+      await widget.appState.refreshVerifiedPoints();
+    }
   }
 
-  void _completeTask(int index) {
+  Future<void> _completeTask(int index) async {
     if (index >= _dailyTasks.length) return;
     final task = _dailyTasks[index];
-    if (task['completed'] == true ||
-        !widget.appState.claimTask(task['id'] as String))
-      return;
-
-    setState(() {
-      _dailyTasks[index]['completed'] = true;
-    });
-
-    final pts = (task['points'] as int?) ?? 50;
-    final co2 = (task['co2_saved'] as double?) ?? 1.0;
-    widget.appState.logActivity(
-      title: task['title'] as String,
-      category: task['category'] as String,
-      subtitle: task['description'] as String,
-      co2Kg: -co2,
-      pointsEarned: pts,
-      icon: (task['icon'] as IconData?) ?? Icons.eco_rounded,
-    );
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: AppColors.royalForest,
-        content: Text(
-          '✓ Completed: ${task['title']}! +$pts Green Points & -$co2 kg CO₂',
-          style: TextStyle(color: AppColors.champagneGold),
-        ),
-      ),
-    );
+    if (task['completed'] == true || task['checking'] == true) return;
+    setState(() => task['checking'] = true);
+    final message = await widget.appState.verifyMission(task);
+    if (!mounted) return;
+    setState(() => task['checking'] = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      backgroundColor: AppColors.royalForest,
+      content: Text(message, style: const TextStyle(color: AppColors.champagneGold)),
+    ));
   }
 
   String _getTimeGreeting() {
@@ -626,19 +514,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 ),
                 TextButton.icon(
-                  onPressed: () {
-                    _loadDailyTasks();
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        backgroundColor: AppColors.royalForest,
-                        duration: Duration(milliseconds: 1400),
-                        content: Text(
-                          'Today’s tasks refreshed.',
-                          style: TextStyle(color: AppColors.champagneGold),
-                        ),
-                      ),
-                    );
-                  },
+                  onPressed: _loadDailyTasks,
                   icon: Icon(
                     Icons.shuffle_rounded,
                     size: 14,
@@ -657,11 +533,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
             const SizedBox(height: 8),
 
+            if (_dailyTasks.isEmpty)
+              Text(_loadingTasks ? 'Loading tasks...' : 'Tasks unavailable. Check your connection and refresh.'),
             Column(
               children: List.generate(_dailyTasks.length, (i) {
                 final task = _dailyTasks[i];
                 final isDone = task['completed'] == true;
-                final pts = task['points'] as int? ?? 50;
+                final pts = task['points'] as int;
 
                 return Container(
                   margin: const EdgeInsets.only(bottom: 10),
@@ -744,7 +622,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ),
                       const SizedBox(width: 8),
                       ElevatedButton(
-                        onPressed: isDone || task['checked'] != true
+                        onPressed: isDone || task['checking'] == true || task['checked'] != true
                             ? null
                             : () => _completeTask(i),
                         style: ElevatedButton.styleFrom(

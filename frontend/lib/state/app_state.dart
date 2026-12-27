@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/models/plant_record.dart';
 import '../core/network/api_service.dart';
 import '../core/services/location_service.dart';
+import '../core/services/google_identity_service.dart';
 
 class UserBaselineProfile {
   Map<String, double> commuteDistances;
@@ -184,7 +185,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       if (_userEmail == owner) {
         await refreshSharedHistory();
         final balance = await _api.request('/api/v1/points');
-        if (balance?['total_points'] is num &&
+        if (_isAuthenticated && _userEmail == owner && balance?['total_points'] is num &&
             (_prefs!.getStringList(key) ?? []).isEmpty)
           setVerifiedPoints((balance['total_points'] as num).toInt());
       }
@@ -330,6 +331,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    ++_session;
     _themeTimer?.cancel();
     _syncTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
@@ -375,17 +377,20 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
   }
 
-  void _initBackend() async {
-    final reachable = await _api.checkHealth();
-    if (reachable) {
-      final aqiData = await _api.fetchAqi(city: 'Thane');
-      if (aqiData['aqi'] != null) {
-        _currentAqi = aqiData['aqi'] is int
-            ? aqiData['aqi']
-            : (int.tryParse(aqiData['aqi'].toString()) ?? _currentAqi);
-        _aqiCategory = aqiData['category']?.toString() ?? _aqiCategory;
-        notifyListeners();
-      }
+  void _initBackend() {
+    // AQI is requested after authentication, once the account location is known.
+    unawaited(_api.checkHealth());
+  }
+
+  Future<void> _refreshAirQuality(int session) async {
+    final location = _baseline.cityWard.trim();
+    if (location.isEmpty) return;
+    final data = await _api.fetchAqi(city: location);
+    if (session != _session || !_isAuthenticated || location != _baseline.cityWard.trim()) return;
+    if (data['aqi'] is num) {
+      _currentAqi = (data['aqi'] as num).round();
+      _aqiCategory = data['category']?.toString() ?? 'Unavailable';
+      notifyListeners();
     }
   }
 
@@ -526,8 +531,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   String _aqiCategory = 'Unavailable';
   String get aqiCategory => _aqiCategory;
 
-  bool _challengeAccepted = false;
-  bool get challengeAccepted => _challengeAccepted;
 
   // Unit Preferences: true = Metric (km, kg CO2, °C), false = Imperial (mi, lbs CO2, °F)
   bool _useMetricUnits = true;
@@ -641,26 +644,53 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  String _taskKey(String id) =>
-      'claim_${userEmail}_${DateTime.now().toIso8601String().substring(0, 10)}_$id';
-  final Set<String> _sessionClaims = {};
-  bool isTaskClaimed(String id) =>
-      _sessionClaims.contains(_taskKey(id)) ||
-      (_prefs?.getBool(_taskKey(id)) ?? false);
-  bool claimTask(String id) {
-    if (isTaskClaimed(id)) return false;
-    _sessionClaims.add(_taskKey(id));
-    _prefs?.setBool(_taskKey(id), true);
-    final day = DateTime.now()
-        .toUtc()
-        .add(const Duration(hours: 5, minutes: 30))
-        .toIso8601String()
-        .substring(0, 10);
-    _enqueue('/api/v1/habits/claim', {'habit_id': id, 'day': day});
-    return true;
+  final Set<String> _pendingMissions = {};
+
+  Future<String> verifyMission(Map<String, dynamic> mission) async {
+    final id = mission['id'];
+    if (!_isAuthenticated || id is! String || id.isEmpty) {
+      return 'Sign in to verify this mission.';
+    }
+    if (!_pendingMissions.add(id)) return 'Checking activity...';
+    final session = _session;
+    try {
+      await syncPendingLedger();
+      if (session != _session) return 'Session changed.';
+      final result = await _api.requestDetailed(
+        '/api/v1/challenges/${Uri.encodeComponent(id)}/complete',
+        data: {},
+      );
+      if (session != _session) return 'Session changed.';
+      final receipt = result.data;
+      if (result.status == 400) {
+        return 'Log a matching activity today and sync it before claiming.';
+      }
+      if (result.status != 200 || receipt is! Map || receipt['completed'] != true ||
+          receipt['mission_id'] != id || receipt['proof_activity_id'] is! String ||
+          (receipt['proof_activity_id'] as String).isEmpty ||
+          receipt['points_earned'] is! int || (receipt['points_earned'] as int) < 0) {
+        return 'Could not verify the activity. Refresh and retry.';
+      }
+      mission['completed'] = true;
+      mission['proof_activity_id'] = receipt['proof_activity_id'];
+      await refreshVerifiedPoints();
+      final earned = receipt['points_earned'] as int;
+      return earned == 0 ? 'Activity verified. Points already recorded.'
+          : 'Activity verified. +$earned Green Points';
+    } finally {
+      _pendingMissions.remove(id);
+    }
   }
 
-  // ── Backend API Actions ──────────────────────────────────────────
+  Future<void> refreshVerifiedPoints() async {
+    final session = _session;
+    if (!_isAuthenticated) return;
+    final balance = await _api.request('/api/v1/points');
+    if (session == _session && balance is Map && balance['total_points'] is num) {
+      setVerifiedPoints((balance['total_points'] as num).toInt());
+    }
+  }
+
   Future<void> logActivity({
     required String title,
     required String category,
@@ -703,14 +733,6 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
       });
     // Estimates are user-reported; the server's authoritative point ledger is separate.
     // Do not invent a five-kilometre trip for unrelated food/energy/waste actions.
-  }
-
-  void acceptChallenge({int bonusPoints = 50}) {
-    if (_challengeAccepted) return;
-    _challengeAccepted = true;
-    _greenPoints += bonusPoints;
-    _saveCurrentUserToDb();
-    notifyListeners();
   }
 
   void setVerifiedPoints(int points) {
@@ -851,35 +873,74 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   // ── Auth Actions ─────────────────────────────────────────────────
-  bool get authBusy => false;
+  bool authBusy = false;
   String? authError;
+  int _session = 0;
 
-  // Local preview entry only. Does not verify credentials or issue server tokens.
   Future<bool> login(String email, String password, {String? displayName}) =>
-      _openLocalProfile(email, displayName: displayName);
+      _authenticate(() => _api.login(email.trim(), password), email);
 
   Future<bool> signup({required String name, required String email, required String password}) =>
-      _openLocalProfile(email, displayName: name);
+      _authenticate(() => _api.register(email: email.trim(), password: password,
+          displayName: name.trim()), email);
 
-  Future<bool> loginLocallyWithGoogle({String? email, String? displayName}) =>
-      _openLocalProfile(email?.trim().isNotEmpty == true ? email! : 'google@local.invalid',
-          displayName: displayName?.trim().isNotEmpty == true ? displayName : 'Local User');
+  Future<bool> loginWithGoogle() => _authenticate(() async {
+    final pending = _session;
+    final token = await GoogleIdentityService.acquireIdToken();
+    if (pending != _session || token == null) return null;
+    final result = await _api.googleAuth(token);
+    authError = _api.googleAuthError;
+    return result;
+  }, null);
 
-  Future<bool> _openLocalProfile(String email, {String? displayName}) async {
-    final cleanEmail = email.trim().toLowerCase();
-    if (cleanEmail.isEmpty) return false;
+  Future<bool> _authenticate(
+    Future<Map<String, dynamic>?> Function() authenticate,
+    String? email,
+  ) async {
+    if (authBusy) return false;
+    authBusy = true;
     authError = null;
-    _api.setAuthToken(null);
-    _prefs ??= await SharedPreferences.getInstance();
-    _loadUserFromDb(cleanEmail);
-    if (displayName != null && displayName.trim().isNotEmpty) _userName = displayName.trim();
-    _saveCurrentUserToDb();
-    unawaited(_locationService.bindAccount(_userEmail).then((_) => _locationService.startSilentTracking()));
-    notifyListeners();
-    return true;
+    final attempt = ++_session;
+    _isAuthenticated = false;
+    try {
+      _prefs ??= await SharedPreferences.getInstance();
+      if (attempt != _session) return false;
+      final account = await authenticate();
+      if (attempt != _session) return false;
+      final identity = (email ?? account?['email']?.toString() ?? '').trim().toLowerCase();
+      if (account == null || account['token'] is! String ||
+          (account['token'] as String).isEmpty || identity.isEmpty) {
+        _api.setAuthToken(null);
+        authError ??= 'Sign-in failed. Check your account and connection.';
+        return false;
+      }
+      _loadUserFromDb(identity);
+      _currentAqi = 0;
+      _aqiCategory = 'Unavailable';
+      if (_hasCompletedOnboarding) unawaited(_refreshAirQuality(attempt));
+      final name = account['display_name']?.toString().trim();
+      if (name != null && name.isNotEmpty) _userName = name;
+      _saveCurrentUserToDb();
+      unawaited(_locationService.bindAccount(identity).then((_) async {
+        if (attempt == _session) await _locationService.startSilentTracking();
+      }));
+      unawaited(syncPendingLedger());
+      notifyListeners();
+      return true;
+    } catch (_) {
+      if (attempt == _session) {
+        _api.setAuthToken(null);
+        _isAuthenticated = false;
+        authError = 'Sign-in unavailable. Check the service configuration.';
+      }
+      return false;
+    } finally {
+      authBusy = false;
+    }
   }
 
   void logout() {
+    ++_session;
     _pendingTrips.clear();
     _selectedTransitMode = null;
     _isAuthenticated = false;

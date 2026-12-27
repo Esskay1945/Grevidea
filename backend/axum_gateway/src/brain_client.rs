@@ -6,7 +6,7 @@ use crate::{config::Config, error::AppError};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tracing::{info, warn};
+use tracing::warn;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct BrainChatRequest {
@@ -46,6 +46,8 @@ pub struct BrainToolResponse {
 pub struct BrainClient {
     pub http: Client,
     pub base_url: String,
+    service: Client,
+    token: String,
 }
 
 impl BrainClient {
@@ -56,23 +58,34 @@ impl BrainClient {
                 .build()
                 .expect("Failed to build HTTP client"),
             base_url: config.brain_url.clone(),
+            service: Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(std::time::Duration::from_secs(3))
+                .timeout(std::time::Duration::from_secs(75))
+                .build().expect("Brain client"),
+            token: config.brain_service_token.clone(),
         }
     }
 
-    /// Ask the Brain for LLM reasoning — only for non-deterministic features
+    /// Only this client carries the service credential. External APIs use http.
+    pub async fn call<T: serde::de::DeserializeOwned>(&self, path: &str, body: &impl Serialize) -> Result<T, AppError> {
+        let result = self.service.post(format!("{}/brain/{path}", self.base_url))
+            .bearer_auth(&self.token).json(body).send().await
+            .map_err(|_| AppError::BrainUnavailable("service".into()))?;
+        match result.status().as_u16() {
+            200 => result.json().await.map_err(|_| AppError::BrainUnavailable("invalid response".into())),
+            400 | 422 => Err(AppError::BadRequest("Invalid feature inputs".into())),
+            404 => Err(AppError::NotFound("Unknown feature".into())),
+            _ => Err(AppError::BrainUnavailable("service".into())),
+        }
+    }
+
     pub async fn reason(&self, req: BrainChatRequest) -> Result<BrainChatResponse, AppError> {
-        info!("Calling Brain /brain/chat for user: {}", req.user_id);
-        self.http
-            .post(format!("{}/brain/chat", self.base_url))
-            .json(&req)
-            .send()
-            .await
-            .map_err(|e| AppError::BrainUnavailable(e.to_string()))?
-            .error_for_status()
-            .map_err(|_| AppError::BrainUnavailable("Climate Assistant is unavailable".into()))?
-            .json::<BrainChatResponse>()
-            .await
-            .map_err(|e| AppError::BrainUnavailable(format!("Parse error: {e}")))
+        if req.message.trim().is_empty() || req.message.len() > 8192 ||
+            !matches!(req.mode.as_deref(), None | Some("direct" | "socratic")) {
+            return Err(AppError::BadRequest("Invalid message or mode".into()));
+        }
+        self.call("chat", &req).await
     }
 
     /// Log an event into Brain Mythos memory (fire-and-forget, non-blocking)
@@ -84,24 +97,15 @@ impl BrainClient {
             severity: "info".to_string(),
             user_id: user_id.map(|s| s.to_string()),
         };
-        let client=self.http.clone();
-        let url=format!("{}/brain/event",self.base_url);
+        let client = self.clone();
         tokio::spawn(async move {
-            if client.post(url).json(&req).send().await.and_then(|r|r.error_for_status()).is_err() {
+            if client.call::<Value>("event", &req).await.is_err() {
                 warn!("Brain event was not recorded");
             }
         });
     }
 
-    /// Get the Brain system status
     pub async fn status(&self) -> Result<Value, AppError> {
-        self.http
-            .get(format!("{}/brain/status", self.base_url))
-            .send()
-            .await
-            .map_err(|e| AppError::BrainUnavailable(e.to_string()))?
-            .json::<Value>()
-            .await
-            .map_err(|e| AppError::BrainUnavailable(e.to_string()))
+        self.call("ready", &serde_json::json!({})).await
     }
 }

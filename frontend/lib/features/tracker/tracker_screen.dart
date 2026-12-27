@@ -403,67 +403,69 @@ class _TrackerScreenState extends State<TrackerScreen> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Estimated ${['Day', 'Week', 'Month', 'Year'][_selectedPeriod]} Footprint',
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: AppColors.mutedOf(context),
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.baseline,
-                        textBaseline: TextBaseline.alphabetic,
-                        children: [
-                          Text(
-                            todayFootprintStr,
-                            style: TextStyle(
-                              fontSize: 36,
-                              fontWeight: FontWeight.w900,
-                              color: isDark
-                                  ? AppColors.inkOf(context)
-                                  : AppColors.inkOf(context),
-                              letterSpacing: -1,
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                           Text(
-                            'kg CO₂',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.mutedOf(context),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppColors.leafOf(context)
-                              .withValues(alpha: 0.15),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          widget.appState.co2SavedToday > 0
-                              ? '↓ ${widget.appState.co2SavedToday.toStringAsFixed(1)} kg saved today'
-                              : 'Daily estimate based on your profile',
+                  Flexible(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Estimated ${['Day', 'Week', 'Month', 'Year'][_selectedPeriod]} Footprint',
                           style: TextStyle(
-                            color: AppColors.leafOf(context),
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
+                            fontSize: 13,
+                            color: AppColors.mutedOf(context),
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 4),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Text(
+                              todayFootprintStr,
+                              style: TextStyle(
+                                fontSize: 36,
+                                fontWeight: FontWeight.w900,
+                                color: isDark
+                                    ? AppColors.inkOf(context)
+                                    : AppColors.inkOf(context),
+                                letterSpacing: -1,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                             Text(
+                              'kg CO₂',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.mutedOf(context),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.leafOf(context)
+                                .withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Text(
+                            widget.appState.co2SavedToday > 0
+                                ? '↓ ${widget.appState.co2SavedToday.toStringAsFixed(1)} kg saved today'
+                                : 'Daily estimate based on your profile',
+                            style: TextStyle(
+                              color: AppColors.leafOf(context),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   Container(
                     padding: const EdgeInsets.all(16),
@@ -638,11 +640,13 @@ class _TrackerScreenState extends State<TrackerScreen> {
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              'Ward: ${widget.appState.baseline.cityWard}',
-                              style: const TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.bold,
+                            Flexible(
+                              child: Text(
+                                'Ward: ${widget.appState.baseline.cityWard}',
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ),
                              Text(
@@ -784,12 +788,14 @@ class _TrackerScreenState extends State<TrackerScreen> {
                           fontWeight: FontWeight.bold,
                         ),
                       ),
-                      Text(
-                        '7-Day Dynamic Telemetry',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: AppColors.accentOf(context),
-                          fontWeight: FontWeight.bold,
+                      Flexible(
+                        child: Text(
+                          '7-Day Dynamic Telemetry',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: AppColors.accentOf(context),
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                       ),
                     ],

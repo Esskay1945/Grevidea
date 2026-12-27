@@ -40,7 +40,8 @@ class FeatureDirectoryDrawer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bg = isDark ? AppColors.darkCanvas : AppColors.lightCanvas;
+    // The page canvas is transparent over the tree. A drawer must cover the page text.
+    final bg = (isDark ? AppColors.darkSurfaceAlt : AppColors.lightSurfaceAlt).withAlpha(255);
 
     return Drawer(
       backgroundColor: bg,

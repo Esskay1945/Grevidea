@@ -30,9 +30,13 @@ def data(result):
 def run():
     for _ in range(30):
         try:
-            if request('/health')[0]==200:break
+            status, health = request('/health')
+            if status == 200 and health.get('brain_connected') and health.get('database_connected'):
+                break
         except OSError:pass
         time.sleep(.5)
+    else:
+        raise RuntimeError('The disposable database and GCI must both be ready')
     suffix=uuid.uuid4().hex[:8]
     def signup(name):return data(request('/api/v1/auth/register',{'email':f'{name}-{suffix}@example.test','password':'disposable-password-2026','display_name':name}))['token']
     driver=signup('Driver'); rider=signup('Rider'); other=signup('Other')
@@ -48,7 +52,32 @@ def run():
     assert first['id']==retry['id']
     with concurrent.futures.ThreadPoolExecutor() as pool:
         claims=list(pool.map(lambda _:data(request('/api/v1/habits/claim',{'habit_id':'green_plate'},rider)),range(2)))
-    assert sum(r['points_earned'] for r in claims)==50,claims
+    assert all(r['points_earned'] == 0 and r['proof'] == 'self_report' for r in claims)
+    assert len({r['receipt_id'] for r in claims}) == 1
+    # Use a fresh account with no historical activity. A check box is insufficient.
+    learner = signup('Learner')
+    missions = data(request('/api/v1/challenges', token=learner))
+    assert len(missions) == len({m['category'] for m in missions}) == 3
+    mission = missions[0]
+    path = '/api/v1/challenges/' + mission['id'] + '/complete'
+    assert request(path, {}, learner)[0] == 400
+    assert request(path, {}, other)[0] == 404
+    starting = data(request('/api/v1/points', token=learner))['total_points']
+    entry = {'client_id': 'proof-' + suffix, 'title': 'Daily entry',
+             'occurred_at': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+             'category': mission['category'], 'co2_delta_kg': 0.0}
+    data(request('/api/v1/activities', entry, other))
+    assert request(path, {}, learner)[0] == 400
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        logs = list(pool.map(lambda _: data(request('/api/v1/activities', entry, learner)), range(2)))
+        receipts = list(pool.map(lambda _: data(request(path, {}, learner)), range(2)))
+    assert logs[0]['id'] == logs[1]['id']
+    assert all(r['proof_activity_id'] == logs[0]['id'] and r['points_earned'] == 0 for r in receipts)
+    assert data(request('/api/v1/points',token=learner))['total_points'] == starting + mission['reward_points']
+    evidence = data(request('/internal/tools/mission_receipts', {}, learner))
+    assert any(m['id'] == mission['id'] and m['activity_id'] == logs[0]['id'] for m in evidence['missions'])
+    assert data(request('/internal/tools/household_savings',
+                        {'before':100,'after':60,'members':2}, learner))['per_person_inr'] == 20
     balance=data(request('/api/v1/points',token=rider))
     ranks=data(request('/api/v1/leaderboard',token=rider))
     user=data(request('/api/v1/user/profile',token=rider))

@@ -6,25 +6,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-// ── T29 — AQI Fetcher (CPCB primary / OpenAQ fallback) ───────────────────────
+// ── T29 — AQI Fetcher (Open-Meteo / CAMS) ───────────────────────
 
 #[derive(Deserialize)]
 pub struct AqiQuery {
     pub city: Option<String>,
     pub lat: Option<f64>,
     pub lon: Option<f64>,
-}
-
-#[derive(Serialize)]
-pub struct AqiResponse {
-    pub city: String,
-    pub aqi: i32,
-    pub category: String,
-    pub pm25: f64,
-    pub pm10: f64,
-    pub health_message: String,
-    pub source: String,
-    pub cached: bool,
 }
 
 fn aqi_category(aqi: i32) -> (&'static str, &'static str) {
@@ -39,7 +27,10 @@ fn aqi_category(aqi: i32) -> (&'static str, &'static str) {
 }
 
 pub async fn get_aqi(State(state): State<AppState>, auth: AuthUser, Query(q): Query<AqiQuery>) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
-    let city=q.city.unwrap_or_else(|| "Thane".into());
+    let city = q.city.unwrap_or_default().trim().to_string();
+    if q.lat.is_some() != q.lon.is_some() || (q.lat.is_none() && city.is_empty()) {
+        return Err(AppError::BadRequest("Provide a city or both coordinates".into()));
+    }
     let (lat,lon)=if let (Some(lat),Some(lon))=(q.lat,q.lon) {(lat,lon)} else {
         let Json(found)=super::live::geocode(State(state.clone()),auth,Query(super::live::Search{q:city.clone()})).await?;
         let first=found.data.as_array().and_then(|a|a.first()).ok_or_else(|| AppError::NotFound("City not found".into()))?;
@@ -50,11 +41,7 @@ pub async fn get_aqi(State(state): State<AppState>, auth: AuthUser, Query(q): Qu
     super::live::validate_coordinates(lat,lon)?;
     let air=super::live::fetch(&state,"https://air-quality-api.open-meteo.com/v1/air-quality",&[("latitude",lat.to_string()),("longitude",lon.to_string()),("current","us_aqi,pm2_5,pm10".into())]).await?;
     let aqi=air["current"]["us_aqi"].as_i64().ok_or_else(||AppError::BrainUnavailable("AQI not available".into()))?;
-    Ok(Json(ApiResponse::ok(json!({"city":city,"aqi":aqi,"category":aqi_category(aqi as i32).0,"pm25":air["current"]["pm2_5"],"pm10":air["current"]["pm10"],"timestamp":air["current"]["time"],"source":"Open-Meteo / CAMS model · US AQI","cached":false}))))
-}
-
-fn urlencoding(s: &str) -> String {
-    s.chars().map(|c| if c == ' ' { '+' } else { c }).collect()
+    Ok(Json(ApiResponse::ok(json!({"city":city,"latitude":lat,"longitude":lon,"aqi":aqi,"category":aqi_category(aqi as i32).0,"pm25":air["current"]["pm2_5"],"pm10":air["current"]["pm10"],"timestamp":air["current"]["time"],"source":"Open-Meteo / CAMS model · US AQI","cached":false}))))
 }
 
 // ── T31 — Pollution Reporter ──────────────────────────────────────────────────
@@ -404,104 +391,46 @@ pub async fn score_route_aqi(
 pub async fn generate_aqi_heatmap(
     State(state): State<AppState>,
     Query(q): Query<HeatmapQuery>,
-) -> AppResult<Json<ApiResponse<HeatmapResponse>>> {
-    // Query all AQI readings for the city (last 2 hours) with resilient fallback
-    let readings = match sqlx::query_as::<_, AqiReading>(
-        "SELECT id, station_id, city, aqi, pm25, pm10, no2, so2, co, o3, category, recorded_at
-         FROM aqi_readings
-         WHERE city = $1 AND recorded_at > NOW() - INTERVAL '2 hours'
-         ORDER BY recorded_at DESC"
-    )
-    .bind(&q.city)
-    .fetch_all(&state.db).await {
-        Ok(rows) => rows,
-        Err(_) => vec![],
-    };
-
-    let (points, total, avg_aqi) = if !readings.is_empty() {
-        let total = readings.len() as i64;
-        let avg = readings.iter().map(|r| r.aqi as f64).sum::<f64>() / total as f64;
-        let pts: Vec<HeatmapPoint> = readings.iter().map(|r| {
-            HeatmapPoint {
-                latitude: r.pm25,
-                longitude: r.pm10,
-                aqi: r.aqi,
-                pm25: r.pm25,
-                category: r.category.clone(),
-                station_id: r.station_id.clone(),
-                recorded_at: r.recorded_at.to_rfc3339(),
-            }
-        }).collect();
-        (pts, total, avg)
-    } else {
-        // Realistic fallback stations for visualization
-        let pts = vec![
-            HeatmapPoint { latitude: 28.6139, longitude: 77.2090, aqi: 115, pm25: 42.0, category: "Moderate".into(), station_id: "DEL-CPCB-01".into(), recorded_at: chrono::Utc::now().to_rfc3339() },
-            HeatmapPoint { latitude: 28.5355, longitude: 77.3910, aqi: 140, pm25: 58.0, category: "Unhealthy for Sensitive".into(), station_id: "DEL-CPCB-02".into(), recorded_at: chrono::Utc::now().to_rfc3339() },
-            HeatmapPoint { latitude: 28.7041, longitude: 77.1025, aqi: 95, pm25: 32.0, category: "Moderate".into(), station_id: "DEL-CPCB-03".into(), recorded_at: chrono::Utc::now().to_rfc3339() },
-        ];
-        (pts, 3, 116.6)
-    };
-
-    // Fetch weather data from OpenWeatherMap (if API key available)
-    let weather = fetch_weather_overlay(&state, &q.city).await;
-
-    Ok(Json(ApiResponse::ok(HeatmapResponse {
-        city: q.city,
-        points,
-        avg_aqi: (avg_aqi * 10.0).round() / 10.0,
-        total_stations: total,
-        weather,
-    })))
+) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
+    if q.city.trim().is_empty() || q.city.len()>100 { return Err(AppError::BadRequest("City required".into())); }
+    let bounds=q.bbox.unwrap_or_else(||vec![-90.,-180.,90.,180.]);
+    if bounds.len()!=4 || bounds[0]>=bounds[2] || bounds[1]>=bounds[3] {return Err(AppError::BadRequest("Invalid map bounds".into()))}
+    super::live::validate_coordinates(bounds[0],bounds[1])?;
+    super::live::validate_coordinates(bounds[2],bounds[3])?;
+    let points:Vec<serde_json::Value>=sqlx::query_scalar(
+        "SELECT DISTINCT ON (station_id) jsonb_build_object(
+         'latitude',ST_Y(location::geometry),'longitude',ST_X(location::geometry),'aqi',aqi,
+         'pm25',pm25,'category',category,'station_id',station_id,'recorded_at',recorded_at)
+         FROM aqi_readings WHERE lower(city)=lower($1) AND aqi>=0
+         AND recorded_at BETWEEN now()-interval '2 hours' AND now()
+         AND location IS NOT NULL AND ST_Y(location::geometry) BETWEEN $2 AND $4
+         AND ST_X(location::geometry) BETWEEN $3 AND $5
+         ORDER BY station_id,recorded_at DESC LIMIT 2000")
+        .bind(q.city.trim()).bind(bounds[0]).bind(bounds[1]).bind(bounds[2]).bind(bounds[3])
+        .fetch_all(&state.db).await?;
+    let average=(!points.is_empty()).then(||points.iter().filter_map(|p|p["aqi"].as_f64()).sum::<f64>()/points.len() as f64);
+    Ok(Json(ApiResponse::ok(json!({"city":q.city,"points":points,"total_stations":points.len(),
+        "avg_aqi":average,"status":if points.is_empty() {"no_recent_observations"} else {"observed"},
+        "source":"Geolocated station readings from the last two hours"}))))
 }
 
-async fn fetch_weather_overlay(state: &AppState, city: &str) -> WeatherOverlay {
-    let api_key = &state.config.openweather_api_key;
-    if api_key.is_empty() {
-        return WeatherOverlay {
-            temperature_c: 32.0, humidity_pct: 65.0, wind_speed_kmh: 12.0,
-            wind_direction: "NW".into(), rainfall_mm: 0.0, conditions: "Clear".into(),
-        };
+pub async fn forecast(
+    State(state):State<AppState>, _auth:AuthUser, Query(q):Query<NearbyQuery>,
+) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
+    super::live::validate_coordinates(q.lat,q.lon)?;
+    let data=super::live::fetch(&state,"https://air-quality-api.open-meteo.com/v1/air-quality",
+        &[("latitude",q.lat.to_string()),("longitude",q.lon.to_string()),("hourly","us_aqi,pm2_5".into()),
+          ("forecast_days","4".into()),("timeformat","unixtime".into())]).await?;
+    let now=chrono::Utc::now().timestamp();
+    let mut rows=Vec::new();
+    for (i,t) in data["hourly"]["time"].as_array().into_iter().flatten().enumerate(){
+        let Some(ts)=t.as_i64().filter(|x|*x>now && *x<=now+72*3600) else { continue };
+        let Some(aqi)=data["hourly"]["us_aqi"][i].as_f64().filter(|x|*x>=0.) else {continue};
+        rows.push(json!({"utc":chrono::DateTime::from_timestamp(ts,0),"us_aqi":aqi,"pm2_5":data["hourly"]["pm2_5"][i]}));
     }
-
-    let url = format!(
-        "https://api.openweathermap.org/data/2.5/weather?q={},IN&appid={}&units=metric",
-        city, api_key
-    );
-
-    match state.brain.http.get(&url).send().await {
-        Ok(r) if r.status().is_success() => {
-            if let Ok(v) = r.json::<serde_json::Value>().await {
-                WeatherOverlay {
-                    temperature_c: v["main"]["temp"].as_f64().unwrap_or(32.0),
-                    humidity_pct: v["main"]["humidity"].as_f64().unwrap_or(65.0),
-                    wind_speed_kmh: v["wind"]["speed"].as_f64().unwrap_or(0.0) * 3.6,
-                    wind_direction: degree_to_direction(v["wind"]["deg"].as_f64().unwrap_or(0.0)),
-                    rainfall_mm: v["rain"]["1h"].as_f64().unwrap_or(0.0),
-                    conditions: v["weather"][0]["main"].as_str().unwrap_or("Unknown").to_string(),
-                }
-            } else {
-                default_weather()
-            }
-        }
-        _ => default_weather(),
-    }
+    if rows.is_empty(){return Err(AppError::BrainUnavailable("No forecast".into()))}
+    Ok(Json(ApiResponse::ok(json!({"source":"Open-Meteo / CAMS forecast, not station observations","hours":rows}))))
 }
-
-fn default_weather() -> WeatherOverlay {
-    WeatherOverlay {
-        temperature_c: 32.0, humidity_pct: 65.0, wind_speed_kmh: 12.0,
-        wind_direction: "NW".into(), rainfall_mm: 0.0, conditions: "Clear".into(),
-    }
-}
-
-fn degree_to_direction(deg: f64) -> String {
-    let dirs = ["N","NNE","NE","ENE","E","ESE","SE","SSE","S","SSW","SW","WSW","W","WNW","NW","NNW"];
-    let idx = ((deg + 11.25) / 22.5) as usize % 16;
-    dirs[idx].to_string()
-}
-
-// ── T32 — Pollution Source Mapper (Hotspot Clustering) ────────────────────────
 
 pub async fn map_pollution_sources(
     State(state): State<AppState>,

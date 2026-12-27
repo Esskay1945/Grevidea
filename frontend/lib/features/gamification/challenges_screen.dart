@@ -25,6 +25,24 @@ class _ChallengesScreenState extends State<ChallengesScreen> {
     _loadChallenges();
   }
 
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _verify(Map<String, dynamic> item) async {
+    if (item['checking'] == true || item['completed'] == true) return;
+    setState(() => item['checking'] = true);
+    final message = await widget.appState.verifyMission(item);
+    if (!mounted) return;
+    setState(() => item['checking'] = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      backgroundColor: AppColors.royalForest,
+      content: Text(message, style: const TextStyle(color: AppColors.champagneGold)),
+    ));
+  }
+
   Future<void> _loadChallenges() async {
     setState(() => _isLoading = true);
     final list = await widget.appState.api.getDailyChallenges();
@@ -150,7 +168,7 @@ class _ChallengesScreenState extends State<ChallengesScreen> {
                         ),
                         const SizedBox(height: 14),
                         Text(
-                          'No challenges added yet',
+                          _challenges.isEmpty ? 'Challenges unavailable' : 'No matching challenges',
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.bold,
@@ -161,7 +179,9 @@ class _ChallengesScreenState extends State<ChallengesScreen> {
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 40),
                           child: Text(
-                            'Official civic and community eco-challenges for ${widget.appState.baseline.cityWard} will appear here.',
+                            _challenges.isEmpty
+                                ? 'Check your connection and reopen Eco Challenges.'
+                                : 'Try another filter or search term.',
                             textAlign: TextAlign.center,
                             style:  TextStyle(
                               fontSize: 12,
@@ -304,31 +324,9 @@ class _ChallengesScreenState extends State<ChallengesScreen> {
                                 ),
                                 const SizedBox(height: 8),
                                 OutlinedButton(
-                                  onPressed: isCompleted
+                                  onPressed: isCompleted || item['checking'] == true
                                       ? null
-                                      : () {
-                                          setState(
-                                            () => item['completed'] = true,
-                                          );
-                                          widget.appState.acceptChallenge(
-                                            bonusPoints: item['points'] as int,
-                                          );
-                                          ScaffoldMessenger.of(
-                                            context,
-                                          ).showSnackBar(
-                                            SnackBar(
-                                              backgroundColor:
-                                                  AppColors.royalForest,
-                                              content: Text(
-                                                '✓ Completed "${item['title']}"! +${item['points']} points claimed.',
-                                                style: const TextStyle(
-                                                  color:
-                                                      AppColors.champagneGold,
-                                                ),
-                                              ),
-                                            ),
-                                          );
-                                        },
+                                      : () => _verify(item),
                                   style: OutlinedButton.styleFrom(
                                     visualDensity: VisualDensity.compact,
                                     side: BorderSide(

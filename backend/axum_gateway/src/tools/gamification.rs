@@ -180,7 +180,7 @@ pub async fn get_leaderboard(
     _auth: AuthUser,
     Query(p): Query<Pagination>,
 ) -> AppResult<Json<ApiResponse<Vec<LeaderboardEntry>>>> {
-    let offset = ((p.page - 1) * p.limit) as i64;
+    let offset = p.offset()?;
     let rows = sqlx::query_as::<_, LeaderboardRow>(
         r#"SELECT u.id, u.display_name,
                   COALESCE(g.total_points,0)::bigint as total_points,
@@ -392,7 +392,7 @@ pub async fn get_feed(
     _auth: AuthUser,
     Query(p): Query<Pagination>,
 ) -> AppResult<Json<ApiResponse<Vec<SocialPost>>>> {
-    let offset = ((p.page - 1) * p.limit) as i64;
+    let offset = p.offset()?;
     let posts = sqlx::query_as::<_, SocialPost>(
         r#"SELECT sp.id, sp.user_id, u.display_name, sp.action_type, sp.description,
                   sp.co2_saved_kg, sp.green_points, sp.likes, sp.created_at
@@ -457,117 +457,83 @@ pub async fn create_campaign(
 
 // ── T45 — Challenge Generator (Brain-Powered Quests) ──────────────────────────
 
+#[derive(Deserialize)]
+struct MissionPlan {
+    day: chrono::NaiveDate,
+    missions: Vec<Mission>,
+}
+#[derive(Deserialize)]
+struct Mission {
+    title: String,
+    description: String,
+    category: String,
+    recent_entries: i32,
+}
+
+const LIST_MISSIONS: &str =
+    "SELECT to_jsonb(c) || jsonb_build_object('points',reward_points,'days_left',
+      GREATEST(0,ceil(extract(epoch FROM expires_at-now())/86400)::int),
+      'difficulty',initcap(difficulty),'proof_type','synced_activity_log')
+     FROM daily_challenges c WHERE user_id=$1 AND mission_day=$2 ORDER BY category";
+
 pub async fn generate_daily_challenges(
     State(state): State<AppState>,
     auth: AuthUser,
-) -> AppResult<Json<ApiResponse<Vec<DailyChallenge>>>> {
-    let user_id = Uuid::parse_str(&auth.0.sub)
-        .map_err(|_| AppError::Auth("Invalid user ID".into()))?;
-
-    // Check if user already has active challenges for today
-    let existing = sqlx::query_as::<_, DailyChallenge>(
-        "SELECT id, user_id, title, description, category, reward_points, difficulty, expires_at, completed, created_at
-         FROM daily_challenges
-         WHERE user_id = $1 AND expires_at > NOW() AND completed = FALSE
-         ORDER BY created_at DESC LIMIT 3"
-    )
-    .bind(user_id)
-    .fetch_all(&state.db).await?;
-
-    if !existing.is_empty() {
-        return Ok(Json(ApiResponse::with_message(existing, "You have active challenges!")));
-    }
-
-    // Get user's weak areas from carbon_logs
-    #[derive(sqlx::FromRow)]
-    struct ModeStats { mode: String, total_co2: f64 }
-    let weak_modes = sqlx::query_as::<_, ModeStats>(
-        "SELECT mode, SUM(co2_kg) as total_co2 FROM carbon_logs
-         WHERE user_id = $1 AND logged_at > NOW() - INTERVAL '30 days'
-         GROUP BY mode ORDER BY total_co2 DESC LIMIT 3"
-    )
-    .bind(user_id).fetch_all(&state.db).await?;
-
-    // Generate challenges based on weak areas
-    let challenges_data: Vec<(&str, &str, &str, i32, &str)> = if weak_modes.iter().any(|m| m.mode == "car") {
-        vec![
-            ("🚌 Bus Challenge", "Take public transit for your commute today instead of driving.", "transport", 100, "medium"),
-            ("🚲 Cycle Quest", "Cycle at least 3km today — log it in the app!", "transport", 150, "hard"),
-            ("🥗 Green Plate", "Have a fully plant-based lunch today.", "food", 50, "easy"),
-        ]
-    } else if weak_modes.iter().any(|m| m.mode == "motorbike") {
-        vec![
-            ("🚶 Walk It Out", "Walk any distance over 1km instead of riding today.", "transport", 75, "easy"),
-            ("🗳️ Civic Voice", "Submit a pollution report for any issue you spot.", "civic", 80, "medium"),
-            ("📚 Climate Learn", "Complete 3 learning cards today.", "social", 60, "easy"),
-        ]
-    } else {
-        vec![
-            ("🌱 Meatless Monday", "Skip all meat today and log your plant-based meals.", "food", 100, "medium"),
-            ("♻️ Share Economy", "Lend or borrow an item on the marketplace.", "social", 120, "medium"),
-            ("🏃 Eco Sprint", "Log 5000+ steps today via the lifestyle tracker.", "transport", 80, "easy"),
-        ]
-    };
-
-    let expires = chrono::Utc::now() + chrono::Duration::hours(24);
-    let mut created_challenges = Vec::new();
-
-    for (title, desc, cat, points, diff) in &challenges_data {
-        let challenge = sqlx::query_as::<_, DailyChallenge>(
-            "INSERT INTO daily_challenges (user_id, title, description, category, reward_points, difficulty, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)
-             RETURNING id, user_id, title, description, category, reward_points, difficulty, expires_at, completed, created_at"
-        )
-        .bind(user_id).bind(title).bind(desc).bind(cat).bind(points).bind(diff).bind(expires)
+) -> AppResult<Json<ApiResponse<Vec<serde_json::Value>>>> {
+    let user = Uuid::parse_str(&auth.0.sub).map_err(|_|AppError::Auth("Invalid account".into()))?;
+    let day:chrono::NaiveDate=sqlx::query_scalar("SELECT (now() AT TIME ZONE 'Asia/Kolkata')::date")
         .fetch_one(&state.db).await?;
-        created_challenges.push(challenge);
+    let existing=sqlx::query_scalar(LIST_MISSIONS).bind(user).bind(day).fetch_all(&state.db).await?;
+    if !existing.is_empty(){return Ok(Json(ApiResponse::ok(existing)))}
+    // Never wait on HTTP while holding a row lock.
+    let counts:serde_json::Value=sqlx::query_scalar(
+        "SELECT COALESCE(jsonb_object_agg(category,n),'{}'::jsonb) FROM
+        (SELECT category,count(*) n FROM activity_events WHERE user_id=$1 AND
+         category IN ('Transport','Energy','Food','Waste') AND
+         occurred_at BETWEEN now()-interval '30 days' AND now() GROUP BY category) x")
+        .bind(user).fetch_one(&state.db).await?;
+    let plan:MissionPlan=state.brain.call("missions",&json!({"user_id":user,"day":day,"counts":counts})).await?;
+    let mut seen=std::collections::HashSet::new();
+    if plan.day!=day || plan.missions.len()!=3 || plan.missions.iter().any(|m|
+        !matches!(m.category.as_str(),"Energy"|"Food"|"Transport"|"Waste") ||
+        !seen.insert(m.category.clone()) || m.title.is_empty() || m.title.len()>120 ||
+        m.description.len()>500 || m.recent_entries<0) {
+        return Err(AppError::BrainUnavailable("Invalid mission plan".into()))
     }
-
-    state.brain.log_event("challenges_generated", Some(&auth.0.sub), json!({
-        "count": created_challenges.len(),
-        "categories": challenges_data.iter().map(|c| c.2).collect::<Vec<_>>(),
-    })).await;
-
-    Ok(Json(ApiResponse::with_message(created_challenges, "3 new daily challenges generated!")))
+    let mut tx=state.db.begin().await?;
+    sqlx::query("SELECT id FROM users WHERE id=$1 FOR UPDATE").bind(user).fetch_one(&mut *tx).await?;
+    let prior:Vec<serde_json::Value>=sqlx::query_scalar(LIST_MISSIONS).bind(user).bind(day).fetch_all(&mut *tx).await?;
+    if !prior.is_empty() {
+        tx.commit().await?;
+        return Ok(Json(ApiResponse::ok(prior)))
+    }
+    for m in plan.missions {
+        let id:Uuid=sqlx::query_scalar(
+            "INSERT INTO daily_challenges(user_id,mission_day,title,description,category,reward_points,difficulty,expires_at,recent_entries)
+             VALUES($1,$2,$3,$4,$5,10,'easy',(($2::date+1)::timestamp AT TIME ZONE 'Asia/Kolkata'),$6) RETURNING id")
+            .bind(user).bind(day).bind(m.title).bind(m.description).bind(m.category).bind(m.recent_entries)
+            .fetch_one(&mut *tx).await?;
+        sqlx::query("SELECT reconcile_mission($1,$2)").bind(user).bind(id).execute(&mut *tx).await?;
+    }
+    let rows=sqlx::query_scalar(LIST_MISSIONS).bind(user).bind(day).fetch_all(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(Json(ApiResponse::ok(rows)))
 }
 
 pub async fn complete_challenge(
-    State(state): State<AppState>,
-    auth: AuthUser,
-    axum::extract::Path(challenge_id): axum::extract::Path<Uuid>,
+    State(state): State<AppState>, auth:AuthUser,
+    axum::extract::Path(id):axum::extract::Path<Uuid>,
 ) -> AppResult<Json<ApiResponse<serde_json::Value>>> {
-    let user_id = Uuid::parse_str(&auth.0.sub)
-        .map_err(|_| AppError::Auth("Invalid user ID".into()))?;
-
-    let mut tx = state.db.begin().await?;
-    // Verify ownership and active
-    let challenge = sqlx::query_as::<_, DailyChallenge>(
-        "SELECT id, user_id, title, description, category, reward_points, difficulty, expires_at, completed, created_at
-         FROM daily_challenges WHERE id = $1 AND user_id = $2 FOR UPDATE"
-    )
-    .bind(challenge_id).bind(user_id)
-    .fetch_optional(&mut *tx).await?
-    .ok_or_else(|| AppError::NotFound("Challenge not found".into()))?;
-
-    if challenge.expires_at < chrono::Utc::now() { return Err(AppError::BadRequest("Challenge has expired".into())); }
-    if challenge.completed {
-        return Err(AppError::BadRequest("Challenge already completed".into()));
-    }
-
-    // Mark complete and award points
-    sqlx::query("UPDATE daily_challenges SET completed = TRUE, completed_at = NOW() WHERE id = $1")
-        .bind(challenge_id).execute(&mut *tx).await?;
-
-    sqlx::query("INSERT INTO green_points_ledger (user_id, delta, reason, reference_id) VALUES ($1, $2, $3, $4)")
-        .bind(user_id).bind(challenge.reward_points)
-        .bind(format!("Completed challenge: {}", challenge.title))
-        .bind(challenge_id)
-        .execute(&mut *tx).await?;
-
+    let user=Uuid::parse_str(&auth.0.sub).map_err(|_|AppError::Auth("Invalid account".into()))?;
+    let mut tx=state.db.begin().await?;
+    let earned:i32=sqlx::query_scalar("SELECT reconcile_mission($1,$2)")
+        .bind(user).bind(id).fetch_one(&mut *tx).await?;
+    let proof:Option<Uuid>=sqlx::query_scalar("SELECT proof_activity_id FROM daily_challenges WHERE id=$1 AND user_id=$2 AND mission_day IS NOT NULL")
+        .bind(id).bind(user).fetch_optional(&mut *tx).await?
+        .ok_or_else(||AppError::NotFound("Mission not found".into()))?;
+    let proof=proof.ok_or_else(||AppError::BadRequest("No matching activity for an active mission".into()))?;
     tx.commit().await?;
-    Ok(Json(ApiResponse::with_message(json!({
-        "completed": true, "points_earned": challenge.reward_points
-    }), &format!("🎉 Challenge complete! +{} Green Points!", challenge.reward_points))))
+    Ok(Json(ApiResponse::ok(json!({"completed":true,"mission_id":id,"proof_activity_id":proof,"points_earned":earned}))))
 }
 
 /// Actual ledger history rather than a sample point balance.

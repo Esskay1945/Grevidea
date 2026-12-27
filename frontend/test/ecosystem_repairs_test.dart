@@ -86,7 +86,7 @@ void main() async {
     expect(LocationService.inferMode(25), 'bicycle');
     expect(LocationService.inferMode(25.01), 'unknown_transit');
   });
-  test('Onboarding and habit claim survive a fresh AppState', () async {
+  test('Onboarding survives restart without awarding unverified points', () async {
     final state = AppState(api: AuthFixture());
     await state.initPersistence();
     await state.signup(
@@ -95,13 +95,12 @@ void main() async {
       password: 'testpassword',
     );
     state.completeOnboarding();
-    expect(state.claimTask('green_plate'), isTrue);
-    expect(state.claimTask('green_plate'), isFalse);
+    final before = state.greenPoints;
     final restored = AppState(api: state.api);
     await restored.initPersistence();
     await restored.login('audit@example.test', 'testpassword');
     expect(restored.hasCompletedOnboarding, isTrue);
-    expect(restored.isTaskClaimed('green_plate'), isTrue);
+    expect(restored.greenPoints, before);
     state.dispose();
     restored.dispose();
   });
@@ -130,12 +129,23 @@ void main() async {
       }
     },
   );
-  test('Exactly 58 distinct real tool entries are bundled', () async {
+  test('The drawer has distinct actions without account or dedicated duplicates', () async {
     final catalog = jsonDecode(
       await rootBundle.loadString('assets/feature_catalog.json'),
     ) as List;
-    expect(catalog.length, 58);
-    expect(catalog.map((f) => f['tool']).toSet().length, 58);
+    final tools = catalog.map((f) => f['tool']).toSet();
+    expect(tools.length, catalog.length);
+    expect(catalog.map((f) => f['group']).toSet(),
+        equals(EcosystemFeatureGroups.groups.keys.toSet()));
+    for (final entry in catalog) {
+      expect(entry['title'], isNotEmpty);
+      expect(entry['fields'], isA<List>());
+    }
+    expect(tools, containsAll(['mission_receipts', 'my_reports', 'compost_coach']));
+    for (final duplicate in ['admin_override', 'notification_sender', 'auth_manager',
+        'climate_gpt', 'challenge_generator', 'leaderboard']) {
+      expect(tools, isNot(contains(duplicate)));
+    }
   });
   testWidgets(
     'Home hides analytics; score card opens Tracker and returns to Home',
@@ -175,10 +185,10 @@ void main() async {
     expect(find.text('Features'), findsOneWidget);
     await tester.tap(find.text('Climate assistance'));
     await tester.pumpAndSettle();
-    expect(find.text('Ask Climate Assistant'), findsOneWidget);
-    await tester.tap(find.text('Ask Climate Assistant'));
+    expect(find.text('Misinformation Detector'), findsOneWidget);
+    await tester.tap(find.text('Misinformation Detector'));
     await tester.pumpAndSettle();
-    expect(find.text('Message'), findsOneWidget);
+    expect(find.text('Claim'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     state.dispose();
   });

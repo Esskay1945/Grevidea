@@ -1,13 +1,12 @@
-use crate::{config::Config, error::AppError};
+use crate::error::AppError;
 use axum::{
-    extract::{FromRef, FromRequestParts},
+    extract::FromRequestParts,
     http::request::Parts,
 };
 use chrono::{Duration, Utc};
 use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-use std::sync::Arc;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Claims {
@@ -20,6 +19,7 @@ pub struct Claims {
 
 impl Claims {
     pub fn new(user_id: Uuid, email: &str, role: &str, secret: &str) -> Result<String, AppError> {
+        if !matches!(role, "admin" | "user") { return Err(AppError::Auth("Account unavailable".into())); }
         let now = Utc::now();
         let exp = now + Duration::hours(24);
         let claims = Claims {
@@ -38,12 +38,14 @@ impl Claims {
     }
 
     pub fn verify(token: &str, secret: &str) -> Result<Claims, AppError> {
+        let mut validation = Validation::default();
+        validation.leeway = 0;
         let data = decode::<Claims>(
             token,
             &DecodingKey::from_secret(secret.as_bytes()),
-            &Validation::default(),
+            &validation,
         )
-        .map_err(|e| AppError::Auth(format!("Invalid token: {e}")))?;
+        .map_err(|_| AppError::Auth("Invalid or expired token".into()))?;
         Ok(data.claims)
     }
 }
@@ -70,9 +72,7 @@ impl FromRequestParts<crate::AppState> for AuthUser
             .ok_or_else(|| AppError::Auth("Authorization header must start with 'Bearer '".into()))?;
 
         let claims = Claims::verify(token, &config.jwt_secret)?;
-        let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id::text = $1 AND (password_changed_at IS NULL OR EXTRACT(EPOCH FROM password_changed_at)::bigint < $2))")
-            .bind(&claims.sub).bind(claims.iat).fetch_one(&state.db).await?;
-        if !valid { return Err(AppError::Auth("Session expired. Sign in again.".into())); }
+        claims.check_session(state).await?;
         Ok(AuthUser(claims))
     }
 }
@@ -87,4 +87,17 @@ pub fn hash_password(password: &str) -> Result<String, AppError> {
 pub fn verify_password(password: &str, hash: &str) -> Result<bool, AppError> {
     bcrypt::verify(password, hash)
         .map_err(|e| AppError::Internal(format!("Verify error: {e}")))
+}
+
+impl Claims {
+    pub async fn check_session(&self, state: &crate::AppState) -> Result<(), AppError> {
+        if self.exp <= Utc::now().timestamp() || !matches!(self.role.as_str(), "user" | "admin") {
+            return Err(AppError::Auth("Session expired".into()));
+        }
+        let id = Uuid::parse_str(&self.sub).map_err(|_|AppError::Auth("Invalid session".into()))?;
+        let valid: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND role=$3 AND (password_changed_at IS NULL OR password_changed_at < to_timestamp($2::bigint)))")
+            .bind(id).bind(self.iat).bind(&self.role).fetch_one(&state.db).await?;
+        if !valid { return Err(AppError::Auth("Session expired. Sign in again.".into())); }
+        Ok(())
+    }
 }
