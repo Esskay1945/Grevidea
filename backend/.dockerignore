@@ -1,0 +1,17 @@
+**
+!Dockerfile
+!runtime-requirements.txt
+!app/
+!app/**/
+!app/**/*.py
+!app/static/index.html
+!scripts/
+!scripts/serve.py
+!axum_gateway/
+!axum_gateway/Cargo.toml
+!axum_gateway/Cargo.lock
+!axum_gateway/src/
+!axum_gateway/src/**/
+!axum_gateway/src/**/*.rs
+**/.env*
+**/__pycache__/

@@ -1,0 +1,52 @@
+name: Backend container verification
+on:
+  push:
+    branches: [repair/brain-navigation, main]
+    paths:
+      - backend/Dockerfile
+      - backend/.dockerignore
+      - backend/runtime-requirements.txt
+      - backend/scripts/serve.py
+      - .github/workflows/backend-container.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build production image from a restricted context
+        run: docker build -t grevidea:check backend
+      - name: Verify readiness with disposable PostGIS and dummy authentication
+        run: |
+          set -eu
+          export POSTGRES_PASSWORD="$(openssl rand -hex 30)"
+          export JWT_SECRET="$(openssl rand -hex 40)"
+          export DATABASE_URL="postgresql://postgres:$POSTGRES_PASSWORD@127.0.0.1:5432/postgres"
+          docker run -d --name pg -e POSTGRES_PASSWORD -p 127.0.0.1:5432:5432 postgis/postgis:16-3.4
+          for i in {1..40}; do
+            if docker exec pg pg_isready -h 127.0.0.1 -U postgres; then break; fi
+            sleep 2
+          done
+          for migration in backend/axum_gateway/migrations/*.sql; do
+            docker exec -i pg psql -U postgres -v ON_ERROR_STOP=1 < "$migration"
+          done
+          docker run -d --name grevidea --network host -e PORT=8181 -e JWT_SECRET -e DATABASE_URL grevidea:check
+          for i in {1..60}; do
+            if curl -fsS http://127.0.0.1:8181/health 2>/dev/null | jq -e '.status == "healthy" and .database_connected and .brain_connected and (.ai_configured == false)' >/dev/null; then
+              echo "Gateway, isolated GCI and database ready"
+              break
+            fi
+            if [ "$i" = 60 ] || [ "$(docker inspect -f '{{.State.Running}}' grevidea)" = false ]; then
+              docker logs grevidea 2>&1 | grep -E 'ModuleNotFoundError|ImportError|GCI startup failed|not found|No such file|permission denied' | tail -n 8 || true
+              exit 1
+            fi
+            sleep 2
+          done
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{"message":"test"}' http://127.0.0.1:8181/api/v1/ai/chat)" = 401
+          docker stop -t 12 grevidea
+          test "$(docker inspect -f '{{.State.ExitCode}}' grevidea)" = 0
