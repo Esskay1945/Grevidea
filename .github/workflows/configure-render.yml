@@ -1,0 +1,88 @@
+name: Configure Grevidea on Render
+on:
+  push:
+    branches: [repair/brain-navigation]
+    paths: ['.github/workflows/configure-render.yml']
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: grevidea-render-settings
+  cancel-in-progress: false
+jobs:
+  configure:
+    if: github.repository == 'Esskay1945/Grevidea' && github.ref == 'refs/heads/repair/brain-navigation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Verify the free service and sync only backend settings
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY || secrets.GCI_GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY || secrets.GCI_GROQ_API_KEY }}
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+          OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY }}
+          GOOGLE_CLIENT_ID: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
+        shell: python
+        run: |
+          import hashlib
+          import http.client
+          import json
+          import os
+          import sys
+          from urllib.parse import urlsplit
+
+          service_id = "srv-dcp8s2d9fdbs73b3ckng"
+          base = "/v1/services/" + service_id
+          def request(method, suffix="", payload=None):
+              conn = http.client.HTTPSConnection("api.render.com", timeout=20)
+              try:
+                  headers = {"Authorization": "Bearer " + os.environ["RENDER_API_KEY"].strip(),
+                             "Content-Type": "application/json", "Accept": "application/json"}
+                  conn.request(method, base + suffix, None if payload is None else json.dumps(payload), headers)
+                  response = conn.getresponse()
+                  if response.status not in (200, 201, 204):
+                      sys.exit("Render API rejected " + method + " (HTTP " + str(response.status) + ")")
+                  if method == "GET":
+                      return json.loads(response.read())
+              finally:
+                  conn.close()
+
+          def main():
+              fields = ["GEMINI_API_KEY", "GROQ_API_KEY", "TAVILY_API_KEY", "OPENALEX_API_KEY"]
+              missing = [key for key in ["RENDER_API_KEY", "DATABASE_URL", *fields]
+                         if not os.environ.get(key, "").strip()]
+              if missing:
+                  sys.exit("Missing configuration: " + ", ".join(missing))
+              raw = os.environ["DATABASE_URL"].strip()
+              db = urlsplit(raw)
+              if (db.scheme not in ("postgres", "postgresql") or not db.password
+                      or db.hostname is None or not db.hostname.endswith(".pooler.supabase.com")
+                      or db.port != 5432 or db.path != "/postgres"
+                      or hashlib.sha256((db.username or "").encode()).hexdigest() != "ea9a75a9bf323d6f6001ad8f6b25a4c7bb4f38236d5f851ed5606451d6d59326"
+                      or db.fragment or "YOUR-PASSWORD" in raw or "YOUR_PASSWORD" in raw):
+                  sys.exit("Use the Grevidea Supabase session pooler URI with its password and port 5432.")
+              from urllib.parse import parse_qsl
+              params = dict(parse_qsl(db.query))
+              if set(params) - {"sslmode"} or params.get("sslmode", "require") not in {"require","verify-full","verify-ca"}:
+                  sys.exit("Use a TLS-enabled session pooler URI.")
+              if "sslmode" not in params:
+                  raw = db._replace(query="sslmode=require").geturl()
+              service = request("GET")
+              details = service.get("serviceDetails", {})
+              if (service.get("id") != service_id or service.get("repo") != "https://github.com/Esskay1945/Grevidea"
+                      or service.get("branch") != "repair/brain-navigation"
+                      or details.get("plan") != "free"
+                      or details.get("url") != "https://grevidea-api.onrender.com"):
+                  sys.exit("Unexpected Render deployment target.")
+              if os.environ.get("GOOGLE_CLIENT_ID", "").endswith(".apps.googleusercontent.com"):
+                  fields.append("GOOGLE_CLIENT_ID")
+              for key in fields:
+                  request("PUT", "/env-vars/" + key, {"value": os.environ[key].strip()})
+              request("PUT", "/env-vars/DATABASE_URL", {"value": raw})
+              print("Runtime settings saved. Deploy the verified commit from Render.")
+
+          try:
+              main()
+          except Exception:
+              sys.exit("Configuration failed. No request or response bodies were logged.")

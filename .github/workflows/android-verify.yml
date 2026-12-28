@@ -2,6 +2,7 @@ name: Android and live AI checks
 on:
   push:
     branches: [repair/brain-navigation]
+    paths-ignore: ['.github/workflows/configure-render.yml']
   workflow_dispatch:
 permissions:
   contents: read
