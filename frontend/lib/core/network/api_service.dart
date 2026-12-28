@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
-/// API Service connecting Grevidea Flutter Frontend to Axum Gateway (port 3000)
+/// Grevidea mobile gateway. Override API_BASE_URL for local development.
 class ApiService {
   static final ApiService _instance = ApiService._internal();
   factory ApiService() => _instance;
@@ -13,7 +13,7 @@ class ApiService {
   ApiService.forTesting();
 
   String _baseUrl = const String.fromEnvironment('API_BASE_URL',
-      defaultValue: 'http://localhost:3000');
+      defaultValue: 'https://grevidea-api.onrender.com');
   String get baseUrl => _baseUrl;
   void setBaseUrl(String url) => _baseUrl = url.replaceFirst(RegExp(r'/$'), '');
   String? _authToken;
@@ -38,8 +38,13 @@ class ApiService {
     try {
       final response = await _client
           .get(Uri.parse('$_baseUrl/health'))
-          .timeout(const Duration(seconds: 3));
-      _isBackendReachable = response.statusCode == 200;
+          .timeout(const Duration(seconds: 90));
+      final result = jsonDecode(response.body);
+      _isBackendReachable = response.statusCode == 200 &&
+          result is Map &&
+          result['service'] == 'grevidea-gateway' &&
+          result['database_connected'] == true &&
+          result['brain_connected'] == true;
     } catch (_) {
       _isBackendReachable = false;
     }

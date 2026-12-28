@@ -25,12 +25,15 @@ jobs:
       - name: Build Android test release
         working-directory: frontend
         env:
-          GATEWAY: ${{ vars.API_BASE_URL || 'http://127.0.0.1:3000' }}
+          GATEWAY: ${{ vars.API_BASE_URL || 'https://grevidea-api.onrender.com' }}
           WEB_CLIENT: ${{ vars.GOOGLE_WEB_CLIENT_ID }}
         run: |
           if [[ "$GATEWAY" != 'http://127.0.0.1:3000' && ! "$GATEWAY" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]]; then
             echo "Set API_BASE_URL to an HTTPS origin."
             exit 1
+          fi
+          if [[ "$GATEWAY" == https://* ]]; then
+            python ../backend/scripts/verify_gateway.py
           fi
           flutter pub get --enforce-lockfile
           flutter build apk --release --no-pub \
@@ -39,6 +42,15 @@ jobs:
           cp build/app/outputs/flutter-apk/app-release.apk Grevidea.apk
           tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           "$tools" verify Grevidea.apk
+          python - <<'PY'
+          import os, zipfile
+          marker = os.environ["GATEWAY"].rstrip("/").encode()
+          with zipfile.ZipFile("Grevidea.apk") as apk:
+              libs = [n for n in apk.namelist() if n.endswith("/libapp.so")]
+              if not libs or any(marker not in apk.read(lib) for lib in libs):
+                  raise SystemExit("APK gateway mismatch")
+          print("All packaged app binaries reference the checked origin")
+          PY
           sha256sum Grevidea.apk > Grevidea.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
@@ -65,7 +77,7 @@ jobs:
       - name: Check deployment prerequisites without exposing credentials
         if: always()
         env:
-          HTTPS_ORIGIN: ${{ startsWith(vars.API_BASE_URL, 'https://') }}
+          HTTPS_ORIGIN: ${{ startsWith(vars.API_BASE_URL || 'https://grevidea-api.onrender.com', 'https://') }}
           CLOUD_IDENTITY: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && vars.GCP_SERVICE_ACCOUNT != '' }}
           MAPS_CONFIG: ${{ secrets.GOOGLE_MAPS_API_KEY != '' }}
           EARTH_PROJECT: ${{ vars.EARTH_ENGINE_PROJECT != '' }}

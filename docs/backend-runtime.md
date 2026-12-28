@@ -19,7 +19,7 @@ The supervisor generates a fresh internal service credential per container. No a
 
 ## Phone connection
 
-After deploying behind HTTPS, verify that `/health` returns healthy with database and brain connected. The configuration flag for AI does not prove that a provider answers. Verify a signed-in ClimateGPT question with Web and Papers selected. Set the GitHub Actions repository variable `API_BASE_URL` to the verified HTTPS origin and rebuild Android. For Google login, set `GOOGLE_WEB_CLIENT_ID` to the matching public client ID and register the Android release certificate.
+After deploying behind HTTPS, verify that `/health` returns healthy with database and brain connected. The configuration flag for AI does not prove that a provider answers. Verify a signed-in ClimateGPT question with Web and Papers selected. The Android workflow defaults to `https://grevidea-api.onrender.com`. Override it with the repository variable `API_BASE_URL` if the service moves. The release check requires the public gateway to report the database, GCI and AI configuration as ready and to reject unauthenticated chat requests. For Google login, set `GOOGLE_WEB_CLIENT_ID` to the matching public client ID and register the Android release certificate.
 
 For a local test with server environment variables already set in your shell, run the following commands.
 
