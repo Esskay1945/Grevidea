@@ -20,6 +20,7 @@ import psutil
 
 from app.brain.models.schemas import BrainEvent, EventType, Severity, SystemState
 from app.brain.mythos import OpenMythos
+from app.brain.resources import ResourceMeter
 from app.brain.tools.registry import ToolRegistry
 from app.config import Settings
 
@@ -41,6 +42,7 @@ class Amygdala:
         tool_registry: ToolRegistry,
     ) -> None:
         self._settings = settings
+        self._meter = ResourceMeter()
         self._mythos = mythos
         self._tools = tool_registry
         self._survival_mode = False
@@ -103,8 +105,7 @@ class Amygdala:
 
     def check_vitals(self) -> SystemState:
         """Take a snapshot of current system resource usage."""
-        cpu = psutil.cpu_percent(interval=0.3)
-        memory = psutil.virtual_memory().percent
+        cpu, memory = self._meter.sample()
         disk = psutil.disk_usage("/").percent
         rpm = self._calculate_rpm()
 
